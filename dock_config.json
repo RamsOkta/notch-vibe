@@ -1,0 +1,44 @@
+{
+  "auto_hide": true,
+  "hide_windows_taskbar": true,
+  "magnification": true,
+  "show_running_apps": true,
+  "base_size": 46.0,
+  "items": [
+    {
+      "id": "explorer",
+      "name": "File Explorer",
+      "path": "C:\\WINDOWS\\explorer.exe",
+      "match_exe": "explorer.exe",
+      "type": "app"
+    },
+    {
+      "id": "chrome",
+      "name": "Google Chrome",
+      "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+      "match_exe": "chrome.exe",
+      "type": "app"
+    },
+    {
+      "id": "vscode",
+      "name": "Visual Studio Code",
+      "path": "C:\\Users\\UCUS\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+      "match_exe": "code.exe",
+      "type": "app"
+    },
+    {
+      "id": "terminal",
+      "name": "PowerShell",
+      "path": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      "match_exe": "powershell.exe",
+      "type": "app"
+    },
+    {
+      "id": "taskmgr",
+      "name": "Task Manager",
+      "path": "C:\\WINDOWS\\System32\\Taskmgr.exe",
+      "match_exe": "taskmgr.exe",
+      "type": "app"
+    }
+  ]
+}

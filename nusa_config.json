@@ -1,0 +1,52 @@
+{
+  "theme": "oled_black",
+  "performance_mode": "ultra",
+  "monitor_index": 0,
+  "dock": {
+    "auto_hide_mode": "intellihide",
+    "hide_windows_taskbar": true,
+    "magnification": true,
+    "magnify_strength": 1.42,
+    "show_running_apps": true,
+    "show_downloads_stack": true,
+    "base_size": 46.0,
+    "items": [
+      {
+        "id": "chrome",
+        "name": "Google Chrome",
+        "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+        "match_exe": "chrome.exe",
+        "type": "app"
+      },
+      {
+        "id": "vscode",
+        "name": "Visual Studio Code",
+        "path": "C:\\Users\\UCUS\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
+        "match_exe": "code.exe",
+        "type": "app"
+      },
+      {
+        "id": "terminal",
+        "name": "PowerShell",
+        "path": "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+        "match_exe": "powershell.exe",
+        "type": "app"
+      },
+      {
+        "id": "taskmgr",
+        "name": "Task Manager",
+        "path": "C:\\WINDOWS\\System32\\Taskmgr.exe",
+        "match_exe": "taskmgr.exe",
+        "type": "app"
+      }
+    ]
+  },
+  "notch": {
+    "enabled": true,
+    "auto_hide_mode": "intellihide",
+    "show_hud_popups": true,
+    "hide_in_fullscreen": true,
+    "enable_file_shelf": true,
+    "ambient_album_glow": true
+  }
+}

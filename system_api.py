@@ -1,0 +1,1540 @@
+"""
+Nusa Native Win32 System Engine & Adaptive Performance Core
+===========================================================
+Mesin sistem murni Win32/ctypes tanpa dependensi pihak ketiga berat:
+- Adaptive Performance Profile: Otomatis menyesuaikan FPS, interval polling, & efek
+  agar mulus di laptop spek ringan (4GB/8GB, dual-core) hingga layar 144Hz.
+- CoreAudio COM Master Volume Controller (0ms latency, tanpa subprocess).
+- Kernel LCD Display Brightness Controller via \\\\.\\LCD IOCTL (0ms latency).
+- System Monitor (CPU, RAM, Baterai) murni Win32 API.
+- Recycle Bin Manager (deteksi isi kosong/penuh, Empty Trash, Drag-to-Trash).
+- DWM-Cloak Aware Window Manager (bebas ghost UWP apps, mendukung multi-window).
+- Native Wi-Fi SSID Detector (wlanapi.dll, tanpa subprocess).
+- Unified Config Manager (migrasi otomatis dari dock_config.json ke nusa_config.json).
+"""
+
+import os
+import sys
+import json
+import uuid
+import ctypes
+from ctypes import wintypes
+
+from config import (
+    IS_WINDOWS,
+    NUSA_CONFIG_FILE,
+    LEGACY_DOCK_CONFIG_FILE,
+    DOCK_BASE_ICON_SIZE,
+)
+
+if IS_WINDOWS:
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    shell32 = ctypes.windll.shell32
+    ole32 = ctypes.windll.ole32
+    try:
+        dwmapi = ctypes.windll.dwmapi
+        dwmapi.DwmGetWindowAttribute.argtypes = [
+            wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD
+        ]
+        dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
+    except Exception:
+        dwmapi = None
+
+    # Deklarasi tipe argumen & return 64-bit presisi (anti-OverflowError di x64 Windows)
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
+    user32.EnumWindows.restype = wintypes.BOOL
+    user32.EnumDesktopWindows.argtypes = [wintypes.HANDLE, WNDENUMPROC, wintypes.LPARAM]
+    user32.EnumDesktopWindows.restype = wintypes.BOOL
+    user32.OpenInputDesktop.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    user32.OpenInputDesktop.restype = wintypes.HANDLE
+    user32.CloseDesktop.argtypes = [wintypes.HANDLE]
+    user32.CloseDesktop.restype = wintypes.BOOL
+
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user32.FindWindowW.restype = wintypes.HWND
+    user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user32.FindWindowExW.restype = wintypes.HWND
+    user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetWindow.restype = wintypes.HWND
+
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.IsIconic.restype = wintypes.BOOL
+    user32.IsZoomed.argtypes = [wintypes.HWND]
+    user32.IsZoomed.restype = wintypes.BOOL
+
+    user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.GetWindowLongW.restype = wintypes.LONG
+    user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.LONG]
+    user32.SetWindowLongW.restype = wintypes.LONG
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.c_void_p]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.restype = ctypes.c_int
+    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    user32.GetWindowTextLengthW.restype = ctypes.c_int
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.GetWindowRect.restype = wintypes.BOOL
+
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user32.SetForegroundWindow.restype = wintypes.BOOL
+    user32.BringWindowToTop.argtypes = [wintypes.HWND]
+    user32.BringWindowToTop.restype = wintypes.BOOL
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.PostMessageW.restype = wintypes.BOOL
+
+    user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user32.MonitorFromWindow.restype = wintypes.HANDLE
+    user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+    user32.MonitorFromPoint.restype = wintypes.HANDLE
+    user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    user32.GetMonitorInfoW.restype = wintypes.BOOL
+    user32.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
+    user32.SystemParametersInfoW.restype = wintypes.BOOL
+
+    shell32.SHAppBarMessage.argtypes = [wintypes.DWORD, ctypes.c_void_p]
+    shell32.SHAppBarMessage.restype = ctypes.c_size_t
+
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+        ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE
+    ]
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+
+    INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+
+# =============================================================================
+# 1. Adaptive Hardware & Performance Profile
+# =============================================================================
+
+def detect_hardware_specs() -> dict:
+    """Mendeteksi spek CPU & RAM perangkat secara instan tanpa dependensi luar."""
+    cpu_threads = os.cpu_count() or 4
+    total_ram_gb = 8.0
+    if IS_WINDOWS:
+        try:
+            class _MEMSTAT(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", wintypes.DWORD),
+                    ("dwMemoryLoad", wintypes.DWORD),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+            ms = _MEMSTAT()
+            ms.dwLength = ctypes.sizeof(_MEMSTAT)
+            if kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):
+                total_ram_gb = round(ms.ullTotalPhys / (1024 ** 3), 1)
+        except Exception:
+            pass
+    return {"cpu_threads": cpu_threads, "ram_gb": total_ram_gb}
+
+
+def compute_performance_profile(mode: str = "auto", refresh_hz: float = 60.0) -> dict:
+    """
+    Menghitung parameter FPS & polling optimal agar berjalan mulus di laptop mana pun:
+    - 'auto': Adaptif terhadap jumlah thread CPU, kapasitas RAM, & refresh rate monitor.
+    - 'battery': Hemat daya & super ringan untuk laptop lama/RAM 4GB.
+    - 'ultra': Full monitor refresh rate (60–144 FPS) untuk respon paling instan.
+    """
+    specs = detect_hardware_specs()
+    hz = max(30.0, min(144.0, float(refresh_hz or 60.0)))
+    is_modest_hw = (specs["cpu_threads"] <= 4) or (specs["ram_gb"] <= 8.5)
+
+    if mode == "battery":
+        return {
+            "mode": "battery",
+            "anim_ms": 22,          # ~45 FPS mulus & hemat CPU
+            "waveform_ms": 50,      # ~20 FPS
+            "hud_poll_ms": 380,
+            "fg_poll_ms": 350,
+            "win_scan_ms": 1400,
+            "trash_poll_ms": 6000,
+            "shadow_layers": 2,
+            "ambient_glow": False,
+        }
+    elif mode == "ultra":
+        frame_ms = max(7, int(round(1000.0 / hz)))
+        return {
+            "mode": "ultra",
+            "anim_ms": frame_ms,    # Native 60Hz/120Hz/144Hz
+            "waveform_ms": 28,      # ~35 FPS
+            "hud_poll_ms": 180,
+            "fg_poll_ms": 200,
+            "win_scan_ms": 800,
+            "trash_poll_ms": 3500,
+            "shadow_layers": 4,
+            "ambient_glow": True,
+        }
+    else:
+        # Mode Otomatis (Adaptif)
+        if is_modest_hw:
+            # Ideal untuk laptop 4-thread / 8GB RAM: 60 FPS halus tanpa membebani CPU/DWM
+            return {
+                "mode": "auto",
+                "anim_ms": 16,      # 60 FPS presisi
+                "waveform_ms": 36,  # ~28 FPS (dan berhenti total 0% CPU saat pause!)
+                "hud_poll_ms": 260,
+                "fg_poll_ms": 250,
+                "win_scan_ms": 1000,
+                "trash_poll_ms": 4500,
+                "shadow_layers": 3,
+                "ambient_glow": True,
+            }
+        else:
+            target_hz = min(120.0, hz)
+            frame_ms = max(8, int(round(1000.0 / target_hz)))
+            return {
+                "mode": "auto",
+                "anim_ms": frame_ms,
+                "waveform_ms": 30,
+                "hud_poll_ms": 200,
+                "fg_poll_ms": 220,
+                "win_scan_ms": 850,
+                "trash_poll_ms": 4000,
+                "shadow_layers": 4,
+                "ambient_glow": True,
+            }
+
+
+# =============================================================================
+# 2. Native CoreAudio Master Volume Controller (Pure ctypes COM)
+# =============================================================================
+
+class _GUID(ctypes.Structure):
+    _fields_ = [
+        ("Data1", wintypes.DWORD),
+        ("Data2", wintypes.WORD),
+        ("Data3", wintypes.WORD),
+        ("Data4", ctypes.c_ubyte * 8),
+    ]
+
+    def __init__(self, guid_str: str):
+        u = uuid.UUID(guid_str)
+        self.Data1 = u.fields[0]
+        self.Data2 = u.fields[1]
+        self.Data3 = u.fields[2]
+        self.Data4 = (ctypes.c_ubyte * 8)(*u.bytes[8:])
+
+
+if IS_WINDOWS:
+    _CLSID_MMDeviceEnumerator = _GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}")
+    _IID_IMMDeviceEnumerator = _GUID("{A95664D2-9614-4F35-A746-DE8DB63617E6}")
+    _IID_IAudioEndpointVolume = _GUID("{5CDF2C82-841E-4546-9722-0CF74078229A}")
+
+    _FT_Release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)
+    _FT_GetDefaultEndpoint = ctypes.WINFUNCTYPE(
+        ctypes.c_long, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)
+    )
+    _FT_Activate = ctypes.WINFUNCTYPE(
+        ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(_GUID), wintypes.DWORD,
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
+    )
+    _FT_SetVolScalar = ctypes.WINFUNCTYPE(
+        ctypes.c_long, ctypes.c_void_p, ctypes.c_float, ctypes.c_void_p
+    )
+    _FT_GetVolScalar = ctypes.WINFUNCTYPE(
+        ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_float)
+    )
+    _FT_SetMute = ctypes.WINFUNCTYPE(
+        ctypes.c_long, ctypes.c_void_p, wintypes.BOOL, ctypes.c_void_p
+    )
+    _FT_GetMute = ctypes.WINFUNCTYPE(
+        ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL)
+    )
+
+
+class SystemAudioController:
+    """Pengontrol Volume Master Windows murni via CoreAudio COM (0 MB overhead)."""
+
+    def __init__(self):
+        self._vol_ptr = None
+        self._vtable = None
+        self._com_init = False
+        if IS_WINDOWS:
+            try:
+                ole32.CoInitializeEx(None, 0x2)
+                self._com_init = True
+            except Exception:
+                pass
+            self._acquire()
+
+    @staticmethod
+    def _release_com(ptr):
+        if ptr and ptr.value:
+            try:
+                vt = ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+                _FT_Release(vt[2])(ptr)
+            except Exception:
+                pass
+
+    def _acquire(self) -> bool:
+        self.close()
+        if not IS_WINDOWS:
+            return False
+        enum_ptr = ctypes.c_void_p()
+        dev_ptr = ctypes.c_void_p()
+        vol_ptr = ctypes.c_void_p()
+        try:
+            hr = ole32.CoCreateInstance(
+                ctypes.byref(_CLSID_MMDeviceEnumerator), None, 23,
+                ctypes.byref(_IID_IMMDeviceEnumerator), ctypes.byref(enum_ptr)
+            )
+            if hr != 0 or not enum_ptr.value:
+                return False
+
+            evt = ctypes.cast(enum_ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+            hr2 = _FT_GetDefaultEndpoint(evt[4])(enum_ptr, 0, 1, ctypes.byref(dev_ptr))
+            if hr2 != 0 or not dev_ptr.value:
+                return False
+
+            dvt = ctypes.cast(dev_ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+            hr3 = _FT_Activate(dvt[3])(dev_ptr, ctypes.byref(_IID_IAudioEndpointVolume), 23, None, ctypes.byref(vol_ptr))
+            if hr3 != 0 or not vol_ptr.value:
+                return False
+
+            self._vol_ptr = vol_ptr
+            self._vtable = ctypes.cast(vol_ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+            return True
+        except Exception:
+            self._release_com(vol_ptr)
+            return False
+        finally:
+            self._release_com(dev_ptr)
+            self._release_com(enum_ptr)
+
+    def get_volume(self) -> tuple[int, bool]:
+        """Mengembalikan (persen_volume 0..100, is_muted)."""
+        if not IS_WINDOWS:
+            return 50, False
+        for attempt in range(2):
+            if not self._vol_ptr or not self._vtable:
+                if not self._acquire():
+                    return 50, False
+            try:
+                level = ctypes.c_float(0.0)
+                muted = wintypes.BOOL(0)
+                hr1 = _FT_GetVolScalar(self._vtable[9])(self._vol_ptr, ctypes.byref(level))
+                hr2 = _FT_GetMute(self._vtable[15])(self._vol_ptr, ctypes.byref(muted))
+                if hr1 == 0 and hr2 == 0:
+                    return max(0, min(100, int(round(level.value * 100.0)))), bool(muted.value)
+            except Exception:
+                pass
+            # Perangkat audio mungkin berubah (headset dicabut/dicolok) -> re-acquire
+            if attempt == 0:
+                self._acquire()
+        return 50, False
+
+    def set_volume(self, percent: int) -> bool:
+        if not IS_WINDOWS:
+            return False
+        pct = max(0, min(100, int(percent)))
+        scalar = float(pct) / 100.0
+        for attempt in range(2):
+            if not self._vol_ptr or not self._vtable:
+                if not self._acquire():
+                    return False
+            try:
+                hr = _FT_SetVolScalar(self._vtable[7])(self._vol_ptr, scalar, None)
+                if hr == 0:
+                    if pct > 0:
+                        _FT_SetMute(self._vtable[14])(self._vol_ptr, 0, None)
+                    return True
+            except Exception:
+                pass
+            if attempt == 0:
+                self._acquire()
+        return False
+
+    def set_mute(self, mute: bool) -> bool:
+        if not IS_WINDOWS:
+            return False
+        if not self._vol_ptr or not self._vtable:
+            if not self._acquire():
+                return False
+        try:
+            hr = _FT_SetMute(self._vtable[14])(self._vol_ptr, 1 if mute else 0, None)
+            return hr == 0
+        except Exception:
+            return False
+
+    def toggle_mute(self) -> tuple[int, bool]:
+        vol, muted = self.get_volume()
+        self.set_mute(not muted)
+        return self.get_volume()
+
+    def close(self):
+        if self._vol_ptr:
+            self._release_com(self._vol_ptr)
+            self._vol_ptr = None
+            self._vtable = None
+
+
+# =============================================================================
+# 3. Kernel LCD Display Brightness Controller (Pure Win32 IOCTL)
+# =============================================================================
+
+class _DISPLAY_BRIGHTNESS(ctypes.Structure):
+    _fields_ = [
+        ("ucDisplayPolicy", ctypes.c_ubyte),
+        ("ucACBrightness", ctypes.c_ubyte),
+        ("ucDCBrightness", ctypes.c_ubyte),
+    ]
+
+
+class SystemBrightnessController:
+    """Membaca & mengatur kecerahan layar laptop langsung via \\\\.\\LCD IOCTL (0.1ms)."""
+
+    IOCTL_QUERY = 0x00230498
+    IOCTL_SET = 0x0023049C
+
+    def __init__(self):
+        self._supported: bool | None = None
+
+    def _open_lcd(self):
+        if not IS_WINDOWS:
+            return None
+        h = kernel32.CreateFileW(r"\\.\LCD", 0xC0000000, 3, None, 3, 0, None)
+        if not h or h == INVALID_HANDLE_VALUE:
+            # Coba read-only fallback
+            h = kernel32.CreateFileW(r"\\.\LCD", 0x80000000, 3, None, 3, 0, None)
+            if not h or h == INVALID_HANDLE_VALUE:
+                return None
+        return h
+
+    def is_supported(self) -> bool:
+        if self._supported is None:
+            self._supported = self.get_brightness() is not None
+        return self._supported
+
+    def get_brightness(self) -> int | None:
+        if not IS_WINDOWS:
+            return None
+        h = self._open_lcd()
+        if not h:
+            self._supported = False
+            return None
+        try:
+            db = _DISPLAY_BRIGHTNESS()
+            br = wintypes.DWORD(0)
+            ok = kernel32.DeviceIoControl(
+                h, self.IOCTL_QUERY, None, 0,
+                ctypes.byref(db), ctypes.sizeof(db), ctypes.byref(br), None
+            )
+            if ok:
+                self._supported = True
+                # Cek status AC vs Baterai untuk memilih nilai aktif
+                _, is_ac, _ = get_battery_details()
+                val = int(db.ucACBrightness if is_ac else db.ucDCBrightness)
+                return max(0, min(100, val))
+        except Exception:
+            pass
+        finally:
+            kernel32.CloseHandle(h)
+        return None
+
+    def set_brightness(self, percent: int) -> bool:
+        if not IS_WINDOWS:
+            return False
+        pct = max(0, min(100, int(percent)))
+        h = self._open_lcd()
+        if not h:
+            return False
+        try:
+            db = _DISPLAY_BRIGHTNESS()
+            db.ucDisplayPolicy = 3  # DISPLAYPOLICY_BOTH (AC & DC)
+            db.ucACBrightness = pct
+            db.ucDCBrightness = pct
+            br = wintypes.DWORD(0)
+            ok = kernel32.DeviceIoControl(
+                h, self.IOCTL_SET, ctypes.byref(db), ctypes.sizeof(db),
+                None, 0, ctypes.byref(br), None
+            )
+            return bool(ok)
+        except Exception:
+            return False
+        finally:
+            kernel32.CloseHandle(h)
+
+
+# =============================================================================
+# 4. System Monitor (CPU, RAM, Baterai) & Wi-Fi SSID (Pure Win32)
+# =============================================================================
+
+class _SYSTEM_POWER_STATUS(ctypes.Structure):
+    _fields_ = [
+        ("ACLineStatus", wintypes.BYTE),
+        ("BatteryFlag", wintypes.BYTE),
+        ("BatteryLifePercent", wintypes.BYTE),
+        ("SystemStatusFlag", wintypes.BYTE),
+        ("BatteryLifeTime", wintypes.DWORD),
+        ("BatteryFullLifeTime", wintypes.DWORD),
+    ]
+
+
+def get_battery_details() -> tuple[int, bool, bool]:
+    """Mengembalikan (percent 0..100, is_charging, has_battery)."""
+    if not IS_WINDOWS:
+        return 100, False, False
+    sps = _SYSTEM_POWER_STATUS()
+    try:
+        if kernel32.GetSystemPowerStatus(ctypes.byref(sps)):
+            pct = int(sps.BatteryLifePercent)
+            is_ac = sps.ACLineStatus == 1
+            has_bat = (pct <= 100) and not (sps.BatteryFlag & 128)
+            return (pct if pct <= 100 else 100), is_ac, has_bat
+    except Exception:
+        pass
+    return 100, False, False
+
+
+class SystemStatsMonitor:
+    """Penghitung CPU% dan RAM% real-time murni Win32 tanpa dependensi psutil."""
+
+    def __init__(self):
+        self._prev_idle = 0
+        self._prev_kernel = 0
+        self._prev_user = 0
+        self._read_cpu_raw()
+
+    @staticmethod
+    def _ft_to_int(ft: wintypes.FILETIME) -> int:
+        return (ft.dwHighDateTime << 32) | ft.dwLowDateTime
+
+    def _read_cpu_raw(self) -> tuple[int, int, int]:
+        if not IS_WINDOWS:
+            return 0, 0, 0
+        idle, kern, usr = wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME()
+        if kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kern), ctypes.byref(usr)):
+            return self._ft_to_int(idle), self._ft_to_int(kern), self._ft_to_int(usr)
+        return 0, 0, 0
+
+    def sample(self) -> dict:
+        cpu_pct = 0
+        ram_pct = 0
+        ram_used_gb = 0.0
+        ram_total_gb = 0.0
+
+        if IS_WINDOWS:
+            try:
+                idle, kern, usr = self._read_cpu_raw()
+                d_idle = idle - self._prev_idle
+                d_kern = kern - self._prev_kernel
+                d_usr = usr - self._prev_user
+                self._prev_idle, self._prev_kernel, self._prev_user = idle, kern, usr
+                total = d_kern + d_usr
+                if total > 0:
+                    cpu_pct = max(0, min(100, int(round((1.0 - (d_idle / float(total))) * 100.0))))
+            except Exception:
+                pass
+
+            try:
+                class _MS(ctypes.Structure):
+                    _fields_ = [
+                        ("dwLength", wintypes.DWORD),
+                        ("dwMemoryLoad", wintypes.DWORD),
+                        ("ullTotalPhys", ctypes.c_ulonglong),
+                        ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong),
+                        ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong),
+                        ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                    ]
+                ms = _MS()
+                ms.dwLength = ctypes.sizeof(_MS)
+                if kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):
+                    ram_pct = int(ms.dwMemoryLoad)
+                    ram_total_gb = ms.ullTotalPhys / (1024 ** 3)
+                    ram_used_gb = (ms.ullTotalPhys - ms.ullAvailPhys) / (1024 ** 3)
+            except Exception:
+                pass
+
+        return {
+            "cpu_pct": cpu_pct,
+            "ram_pct": ram_pct,
+            "ram_used_gb": ram_used_gb,
+            "ram_total_gb": ram_total_gb,
+        }
+
+
+def get_wifi_ssid() -> tuple[str, bool]:
+    """Membaca nama SSID Wi-Fi yang sedang tersambung via native wlanapi.dll."""
+    if not IS_WINDOWS:
+        return "Wi-Fi", True
+    try:
+        wlan = ctypes.windll.wlanapi
+        neg_ver = wintypes.DWORD()
+        h_client = wintypes.HANDLE()
+        if wlan.WlanOpenHandle(2, None, ctypes.byref(neg_ver), ctypes.byref(h_client)) != 0:
+            return "Terputus", False
+        try:
+            class _WLAN_IF_INFO(ctypes.Structure):
+                _fields_ = [
+                    ("InterfaceGuid", _GUID),
+                    ("strInterfaceDescription", wintypes.WCHAR * 256),
+                    ("isState", ctypes.c_int),
+                ]
+
+            class _WLAN_IF_LIST(ctypes.Structure):
+                _fields_ = [
+                    ("dwNumberOfItems", wintypes.DWORD),
+                    ("dwIndex", wintypes.DWORD),
+                    ("InterfaceInfo", _WLAN_IF_INFO * 1),
+                ]
+
+            class _DOT11_SSID(ctypes.Structure):
+                _fields_ = [
+                    ("uSSIDLength", wintypes.ULONG),
+                    ("ucSSID", ctypes.c_char * 32),
+                ]
+
+            class _WLAN_ASSOC_ATTR(ctypes.Structure):
+                _fields_ = [
+                    ("dot11Ssid", _DOT11_SSID),
+                    ("dot11BssType", ctypes.c_int),
+                    ("dot11Bssid", ctypes.c_ubyte * 6),
+                    ("dot11PhyType", ctypes.c_int),
+                    ("uDot11PhyIndex", wintypes.ULONG),
+                    ("wlanSignalQuality", wintypes.ULONG),
+                    ("ulRxRate", wintypes.ULONG),
+                    ("ulTxRate", wintypes.ULONG),
+                ]
+
+            class _WLAN_CONN_ATTR(ctypes.Structure):
+                _fields_ = [
+                    ("isState", ctypes.c_int),
+                    ("wlanConnectionMode", ctypes.c_int),
+                    ("strProfileName", wintypes.WCHAR * 256),
+                    ("wlanAssociationAttributes", _WLAN_ASSOC_ATTR),
+                ]
+
+            p_list = ctypes.c_void_p()
+            if wlan.WlanEnumInterfaces(h_client, None, ctypes.byref(p_list)) != 0 or not p_list.value:
+                return "Tidak Ada Wi-Fi", False
+            try:
+                if_list = ctypes.cast(p_list, ctypes.POINTER(_WLAN_IF_LIST)).contents
+                count = int(if_list.dwNumberOfItems)
+                arr_type = _WLAN_IF_INFO * max(1, count)
+                base_addr = p_list.value + _WLAN_IF_LIST.InterfaceInfo.offset
+                infos = arr_type.from_address(base_addr)
+
+                for i in range(count):
+                    info = infos[i]
+                    if info.isState == 1:  # wlan_interface_state_connected
+                        data_size = wintypes.DWORD()
+                        p_data = ctypes.c_void_p()
+                        opcode_type = ctypes.c_int()
+                        res = wlan.WlanQueryInterface(
+                            h_client, ctypes.byref(info.InterfaceGuid),
+                            7, None, ctypes.byref(data_size),
+                            ctypes.byref(p_data), ctypes.byref(opcode_type)
+                        )
+                        if res == 0 and p_data.value:
+                            try:
+                                conn = ctypes.cast(p_data, ctypes.POINTER(_WLAN_CONN_ATTR)).contents
+                                raw_len = int(conn.wlanAssociationAttributes.dot11Ssid.uSSIDLength)
+                                raw_bytes = conn.wlanAssociationAttributes.dot11Ssid.ucSSID[:min(32, raw_len)]
+                                ssid = raw_bytes.decode("utf-8", errors="replace").strip()
+                                if ssid:
+                                    return ssid, True
+                                if conn.strProfileName:
+                                    return conn.strProfileName, True
+                                return "Tersambung", True
+                            finally:
+                                wlan.WlanFreeMemory(p_data)
+                return "Terputus", False
+            finally:
+                wlan.WlanFreeMemory(p_list)
+        finally:
+            wlan.WlanCloseHandle(h_client, None)
+    except Exception:
+        return "Wi-Fi", False
+
+
+# =============================================================================
+# 5. Recycle Bin Manager (Query, Empty, Drag-to-Trash)
+# =============================================================================
+
+class _SHQUERYRBINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("i64Size", ctypes.c_longlong),
+        ("i64NumItems", ctypes.c_longlong),
+    ]
+
+
+class _SHFILEOPSTRUCTW(ctypes.Structure):
+    _fields_ = [
+        ("hwnd", wintypes.HWND),
+        ("wFunc", wintypes.UINT),
+        ("pFrom", wintypes.LPCWSTR),
+        ("pTo", wintypes.LPCWSTR),
+        ("fFlags", wintypes.WORD),
+        ("fAnyOperationsAborted", wintypes.BOOL),
+        ("hNameMappings", ctypes.c_void_p),
+        ("lpszProgressTitle", wintypes.LPCWSTR),
+    ]
+
+
+def get_recycle_bin_info() -> tuple[int, int]:
+    """Mengembalikan (jumlah_item, total_bytes) di Tempat Sampah Windows."""
+    if not IS_WINDOWS:
+        return 0, 0
+    try:
+        rb = _SHQUERYRBINFO()
+        rb.cbSize = ctypes.sizeof(_SHQUERYRBINFO)
+        hr = shell32.SHQueryRecycleBinW(None, ctypes.byref(rb))
+        if hr == 0:
+            return int(rb.i64NumItems), int(rb.i64Size)
+    except Exception:
+        pass
+    return 0, 0
+
+
+def empty_recycle_bin(hwnd: int = 0) -> bool:
+    """Mengosongkan Tempat Sampah Windows (dengan dialog konfirmasi aman bawaan OS)."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        # Flags = 0 -> menampilkan konfirmasi aman khas macOS/Windows agar tidak salah hapus
+        hr = shell32.SHEmptyRecycleBinW(wintypes.HWND(hwnd), None, 0)
+        return hr == 0
+    except Exception:
+        return False
+
+
+def send_files_to_recycle_bin(paths: list[str]) -> bool:
+    """Memindahkan file yang diseret ke ikon Trash Dock masuk ke Tempat Sampah Windows."""
+    if not IS_WINDOWS or not paths:
+        return False
+    valid = [os.path.abspath(p) for p in paths if p and os.path.exists(p)]
+    if not valid:
+        return False
+    try:
+        # Double-null terminated string
+        from_buf = "\0".join(valid) + "\0\0"
+        op = _SHFILEOPSTRUCTW()
+        op.hwnd = 0
+        op.wFunc = 3  # FO_DELETE
+        op.pFrom = from_buf
+        op.pTo = None
+        op.fFlags = 0x0040 | 0x0010  # FOF_ALLOWUNDO | FOF_NOCONFIRMATION
+        res = shell32.SHFileOperationW(ctypes.byref(op))
+        return res == 0 and not op.fAnyOperationsAborted
+    except Exception:
+        return False
+
+
+# =============================================================================
+# 6. DWM-Cloak Aware Window Manager & Multi-Monitor Taskbar Control
+# =============================================================================
+
+class WindowManagerWin32:
+    """Manajer jendela Windows presisi tinggi (bebas ghost UWP, cache PID->exe hemat CPU)."""
+
+    IGNORED_CLASSES = {
+        "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+        "Windows.UI.Core.CoreWindow", "NotifyIconOverflowWindow",
+        "DV2ControlHost", "MultitaskingViewFrame", "ForegroundStaging",
+    }
+    IGNORED_EXES = {
+        "shellexperiencehost.exe", "searchhost.exe", "startmenuexperiencehost.exe",
+        "widgets.exe", "textinputhost.exe", "lockapp.exe", "applicationframehost.exe",
+        "systemsettings.exe",
+    }
+
+    def __init__(self):
+        self._pid_exe_cache: dict[int, tuple[str, str]] = {}
+
+    @staticmethod
+    def is_window_cloaked(hwnd: int) -> bool:
+        """Memeriksa apakah jendela UWP sedang di-cloak (tersembunyi/suspended oleh DWM)."""
+        if not IS_WINDOWS or not dwmapi or not hwnd:
+            return False
+        try:
+            cloaked = wintypes.DWORD(0)
+            hr = dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+            return (hr == 0) and (cloaked.value != 0)
+        except Exception:
+            return False
+
+    def _get_exe_info_cached(self, pid_val: int) -> tuple[str, str]:
+        """Mengambil (exe_name_lower, full_path) dengan caching per PID untuk menghemat CPU."""
+        if pid_val in self._pid_exe_cache:
+            return self._pid_exe_cache[pid_val]
+
+        h_proc = kernel32.OpenProcess(0x1000, False, pid_val)
+        if not h_proc:
+            return "", ""
+        try:
+            pbuf = ctypes.create_unicode_buffer(512)
+            psize = wintypes.DWORD(512)
+            if kernel32.QueryFullProcessImageNameW(h_proc, 0, pbuf, ctypes.byref(psize)):
+                full_path = pbuf.value
+                exe_name = os.path.basename(full_path).lower()
+                self._pid_exe_cache[pid_val] = (exe_name, full_path)
+                return exe_name, full_path
+        finally:
+            kernel32.CloseHandle(h_proc)
+        return "", ""
+
+    def scan_running_apps(self, my_pid: int) -> dict:
+        """
+        Memindai seluruh aplikasi berjalan (termasuk yang di-minimize/di-hide).
+        Mengelompokkan multi-jendela per executable & menyingkirkan jendela UWP ghost (cloaked).
+        Return: { exe_name: { "path": str, "hwnd": int, "title": str, "windows": [...] } }
+        """
+        if not IS_WINDOWS:
+            return {}
+
+        found: dict[str, dict] = {}
+        seen_pids: set[int] = set()
+
+        def enum_cb(hwnd, _):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+
+            ex_style = user32.GetWindowLongW(hwnd, -20)
+            if ex_style & 0x00000080:  # WS_EX_TOOLWINDOW
+                return True
+            owner = user32.GetWindow(hwnd, 4)  # GW_OWNER
+            if owner and not (ex_style & 0x00040000):  # WS_EX_APPWINDOW
+                return True
+
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            pid_val = pid.value
+            if pid_val == my_pid or pid_val == 0:
+                return True
+
+            cbuf = ctypes.create_unicode_buffer(128)
+            user32.GetClassNameW(hwnd, cbuf, 128)
+            cls_name = cbuf.value
+            if cls_name in self.IGNORED_CLASSES:
+                return True
+
+            # Singkirkan jendela ghost UWP (suspended/virtual desktop lain)
+            if self.is_window_cloaked(hwnd):
+                return True
+
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+
+            tbuf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, tbuf, length + 1)
+            title = tbuf.value.strip()
+            if not title or title in ("Microsoft Text Input Application", "Program Manager"):
+                return True
+
+            seen_pids.add(pid_val)
+            exe_name, full_path = self._get_exe_info_cached(pid_val)
+
+            # Khusus jendela UWP yang dibungkus ApplicationFrameHost (misal Settings/WhatsApp UWP)
+            if exe_name == "applicationframehost.exe":
+                exe_name = f"uwp_{title.lower().replace(' ', '_')[:24]}"
+                full_path = ""
+
+            if not exe_name or exe_name in self.IGNORED_EXES:
+                return True
+
+            win_entry = {
+                "hwnd": hwnd,
+                "title": title,
+                "minimized": bool(user32.IsIconic(hwnd)),
+            }
+
+            if exe_name not in found:
+                found[exe_name] = {
+                    "hwnd": hwnd,
+                    "path": full_path,
+                    "title": title,
+                    "windows": [win_entry],
+                }
+            else:
+                found[exe_name]["windows"].append(win_entry)
+
+            return True
+
+        try:
+            hdesk = user32.OpenInputDesktop(0, False, 0x01FF)
+            if hdesk:
+                user32.EnumDesktopWindows(hdesk, WNDENUMPROC(enum_cb), 0)
+                user32.CloseDesktop(hdesk)
+            else:
+                user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
+        except Exception:
+            pass
+
+        # Bersihkan cache PID yang sudah mati agar RAM tetap nol-leak
+        if len(self._pid_exe_cache) > 64:
+            stale = [p for p in self._pid_exe_cache if p not in seen_pids]
+            for p in stale:
+                self._pid_exe_cache.pop(p, None)
+
+        return found
+
+    def check_monitor_window_state(
+        self,
+        host_hwnd: int,
+        my_pid: int,
+        notch_w_phys: int = 440,
+        notch_h_phys: int = 56,
+    ) -> dict:
+        """
+        Evaluasi Z-order jendela KHUSUS pada monitor tempat Dock/Notch berada (100% physical pixels):
+        - Anti-bug Multi-Monitor: Klik di Monitor 2 tidak akan mengganggu status Fullscreen di Monitor 1!
+        - Anti-bug HiDPI (125%/150%/200%): Seluruh perbandingan memakai koordinat fisik HMONITOR yang sama.
+        Return: {
+            "dock_fullscreen_active": bool,   # Jendela teratas di monitor ini sedang Fullscreen/Maximized
+            "notch_area_covered": bool,       # Ada tab browser / titlebar jendela di area tengah-atas Notch
+            "is_exclusive_fullscreen": bool,  # Game / Video F11 borderless penuh
+        }
+        """
+        res = {
+            "dock_fullscreen_active": False,
+            "notch_area_covered": False,
+            "is_exclusive_fullscreen": False,
+        }
+        if not IS_WINDOWS:
+            return res
+
+        class _MONITORINFO(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", wintypes.DWORD),
+                ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD),
+            ]
+
+        target_hmon = user32.MonitorFromWindow(wintypes.HWND(host_hwnd), 2) if host_hwnd else 0
+        if not target_hmon:
+            fg_tmp = user32.GetForegroundWindow()
+            target_hmon = user32.MonitorFromWindow(fg_tmp, 1) if fg_tmp else 0
+        if not target_hmon:
+            return res
+
+        mi = _MONITORINFO()
+        mi.cbSize = ctypes.sizeof(_MONITORINFO)
+        if not user32.GetMonitorInfoW(target_hmon, ctypes.byref(mi)):
+            return res
+
+        mon_left = mi.rcMonitor.left
+        mon_top = mi.rcMonitor.top
+        mon_right = mi.rcMonitor.right
+        mon_bottom = mi.rcMonitor.bottom
+        mon_w = max(1, mon_right - mon_left)
+        mon_h = max(1, mon_bottom - mon_top)
+
+        work_w = max(1, mi.rcWork.right - mi.rcWork.left)
+        work_h = max(1, mi.rcWork.bottom - mi.rcWork.top)
+
+        # Zona tab tengah-atas tempat Notch berada (dalam piksel fisik monitor tersebut)
+        mon_cx = mon_left + mon_w // 2
+        notch_x1 = mon_cx - (notch_w_phys // 2) - 18
+        notch_x2 = mon_cx + (notch_w_phys // 2) + 18
+        notch_y2 = mon_top + notch_h_phys
+
+        top_app_checked = [False]
+
+        def enum_z_cb(hwnd, _):
+            if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+                return True
+
+            ex_style = user32.GetWindowLongW(hwnd, -20)
+            if ex_style & 0x00000080:  # WS_EX_TOOLWINDOW
+                return True
+            owner = user32.GetWindow(hwnd, 4)
+            if owner and not (ex_style & 0x00040000):
+                return True
+
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == my_pid or pid.value == 0:
+                return True
+
+            cbuf = ctypes.create_unicode_buffer(128)
+            user32.GetClassNameW(hwnd, cbuf, 128)
+            cls_name = cbuf.value
+            if cls_name in self.IGNORED_CLASSES:
+                return True
+
+            if self.is_window_cloaked(hwnd):
+                return True
+
+            if user32.GetWindowTextLengthW(hwnd) <= 0:
+                return True
+
+            # Pastikan jendela ini berada di MONITOR YANG SAMA dengan Dock/Notch!
+            win_hmon = user32.MonitorFromWindow(hwnd, 2)
+            if win_hmon != target_hmon:
+                return True
+
+            rect = wintypes.RECT()
+            if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                return True
+
+            win_w = rect.right - rect.left
+            win_h = rect.bottom - rect.top
+            if win_w < 80 or win_h < 60:
+                return True
+
+            exe_name, _ = self._get_exe_info_cached(pid.value)
+            if exe_name in self.IGNORED_EXES and exe_name != "applicationframehost.exe":
+                return True
+
+            is_zoomed = bool(user32.IsZoomed(hwnd))
+            covers_work = (win_w >= int(work_w * 0.93)) and (win_h >= int(work_h * 0.91))
+            covers_mon = (win_w >= int(mon_w * 0.92)) and (win_h >= int(mon_h * 0.90))
+            is_max_full = is_zoomed and (win_w >= int(work_w * 0.82)) and (win_h >= int(work_h * 0.82))
+            is_fs = is_max_full or covers_work or covers_mon
+
+            # 1. Cek apakah jendela ini menutupi area tab tengah-atas Notch
+            overlaps_notch_x = (rect.right > notch_x1) and (rect.left < notch_x2)
+            overlaps_notch_y = (rect.top < notch_y2) and (rect.bottom > mon_top + 8)
+            if is_fs or (overlaps_notch_x and overlaps_notch_y):
+                res["notch_area_covered"] = True
+
+            # Abaikan widget melayang mini Always-On-Top (misal Picture-in-Picture video) saat cek status Dock
+            is_tiny_topmost = bool(ex_style & 0x00000008) and (win_w < int(work_w * 0.45)) and (win_h < int(work_h * 0.45))
+
+            # 2. Jendela aplikasi utama PALING ATAS (topmost Z-order) di monitor ini menentukan Intellihide Dock!
+            if not top_app_checked[0] and not is_tiny_topmost:
+                top_app_checked[0] = True
+                res["dock_fullscreen_active"] = is_fs
+                style = user32.GetWindowLongW(hwnd, -16)
+                has_caption = bool(style & 0x00C00000)
+                res["is_exclusive_fullscreen"] = (not has_caption) and (win_w >= int(mon_w * 0.98)) and (win_h >= int(mon_h * 0.98))
+
+            # Jika keduanya sudah terjawab, hentikan enumerasi lebih awal (hemat CPU!)
+            if top_app_checked[0] and res["notch_area_covered"]:
+                return False
+            return True
+
+        try:
+            user32.EnumWindows(WNDENUMPROC(enum_z_cb), 0)
+        except Exception:
+            pass
+
+        return res
+
+    def check_foreground_state(self, screen_geom, my_pid: int) -> dict:
+        """Wrapper kompatibilitas yang mendelegasikan ke evaluasi per-monitor."""
+        st = self.check_monitor_window_state(0, my_pid)
+        return {
+            "is_nusa": False,
+            "is_desktop": not st["dock_fullscreen_active"],
+            "is_maximized_or_fullscreen": st["dock_fullscreen_active"],
+            "is_exclusive_fullscreen": st["is_exclusive_fullscreen"],
+            "overlaps_dock_y": st["dock_fullscreen_active"],
+            "notch_area_covered": st["notch_area_covered"],
+        }
+
+    @staticmethod
+    def focus_window(hwnd: int, toggle_minimize: bool = True) -> bool:
+        """Membawa jendela ke depan, memulihkan jika minimized, atau minimize jika sudah fokus."""
+        if not IS_WINDOWS or not hwnd:
+            return False
+        try:
+            fg_hwnd = user32.GetForegroundWindow()
+            if toggle_minimize and fg_hwnd == hwnd and not user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+                return True
+
+            if user32.IsIconic(hwnd):
+                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            else:
+                user32.ShowWindow(hwnd, 5)  # SW_SHOW
+
+            fore_thread = user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
+            app_thread = kernel32.GetCurrentThreadId()
+            if fore_thread and fore_thread != app_thread:
+                user32.AttachThreadInput(fore_thread, app_thread, True)
+                user32.SetForegroundWindow(hwnd)
+                user32.BringWindowToTop(hwnd)
+                user32.AttachThreadInput(fore_thread, app_thread, False)
+            else:
+                user32.SetForegroundWindow(hwnd)
+                user32.BringWindowToTop(hwnd)
+            return True
+        except Exception:
+            return False
+
+    @staticmethod
+    def close_window(hwnd: int):
+        if IS_WINDOWS and hwnd:
+            try:
+                user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+            except Exception:
+                pass
+
+
+class _APPBARDATA(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("hWnd", wintypes.HWND),
+        ("uCallbackMessage", wintypes.UINT),
+        ("uEdge", wintypes.UINT),
+        ("rc", wintypes.RECT),
+        ("lParam", wintypes.LPARAM),
+    ]
+
+
+class WindowsTaskbarController:
+    """
+    Pengontrol Taskbar Windows & WorkArea Anti-Bug:
+    - Mengatur ABM_SETSTATE = ABS_AUTOHIDE + SW_HIDE agar ruang 40px bawah layar dikembalikan penuh
+      dan Taskbar Windows TIDAK PERNAH bocor muncul kembali di belakang Dock!
+    - Mendukung 'MacBook Bezel Mode' (menahan batas atas WorkArea 36px agar tab browser yang
+      di-maximize otomatis berada tepat di bawah Notch!).
+    - Menyimpan & memulihkan 100% state asli pengguna saat Nusa ditutup.
+    """
+
+    ABM_GETSTATE = 0x00000004
+    ABM_SETSTATE = 0x0000000A
+    ABS_AUTOHIDE = 0x00000001
+    SPI_GETWORKAREA = 0x0030
+    SPI_SETWORKAREA = 0x002F
+
+    def __init__(self):
+        self._captured = False
+        self._orig_abm_state: int | None = None
+        self._orig_work_area: tuple[int, int, int, int] | None = None
+        self._native_tb_height: int = 60
+        self._hide_active = False
+        self._reserve_top_px = 0
+
+    @staticmethod
+    def _get_primary_monitor_rect() -> tuple[int, int, int, int] | None:
+        if not IS_WINDOWS:
+            return None
+
+        class _MONITORINFO(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", wintypes.DWORD),
+                ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD),
+            ]
+
+        hmon = user32.MonitorFromPoint(wintypes.POINT(0, 0), 1)
+        if hmon:
+            mi = _MONITORINFO()
+            mi.cbSize = ctypes.sizeof(_MONITORINFO)
+            if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+                return (mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom)
+
+        cx = user32.GetSystemMetrics(0)
+        cy = user32.GetSystemMetrics(1)
+        if cx > 0 and cy > 0:
+            return (0, 0, cx, cy)
+        return None
+
+    def _ensure_captured(self):
+        """Dipanggil setelah QApplication aktif (Per-Monitor HiDPI Aware) agar koordinat fisik 100% akurat!"""
+        if self._captured or not IS_WINDOWS:
+            return
+        self._captured = True
+        try:
+            hwnd_main = user32.FindWindowW("Shell_TrayWnd", None)
+            if hwnd_main:
+                abd = _APPBARDATA()
+                abd.cbSize = ctypes.sizeof(_APPBARDATA)
+                abd.hWnd = hwnd_main
+                self._orig_abm_state = int(shell32.SHAppBarMessage(self.ABM_GETSTATE, ctypes.byref(abd)))
+                tb_rc = wintypes.RECT()
+                if user32.GetWindowRect(hwnd_main, ctypes.byref(tb_rc)):
+                    h = tb_rc.bottom - tb_rc.top
+                    if 24 <= h <= 160:
+                        self._native_tb_height = h
+        except Exception:
+            pass
+        try:
+            rc = wintypes.RECT()
+            if user32.SystemParametersInfoW(self.SPI_GETWORKAREA, 0, ctypes.byref(rc), 0):
+                self._orig_work_area = (rc.left, rc.top, rc.right, rc.bottom)
+        except Exception:
+            pass
+
+    def _set_abm_autohide(self, enable_autohide: bool):
+        if not IS_WINDOWS:
+            return
+        try:
+            hwnd_main = user32.FindWindowW("Shell_TrayWnd", None)
+            if hwnd_main:
+                abd = _APPBARDATA()
+                abd.cbSize = ctypes.sizeof(_APPBARDATA)
+                abd.hWnd = hwnd_main
+                abd.lParam = self.ABS_AUTOHIDE if enable_autohide else 0
+                shell32.SHAppBarMessage(self.ABM_SETSTATE, ctypes.byref(abd))
+        except Exception:
+            pass
+
+    def _apply_work_area(self, hide_taskbar: bool, reserve_top_px: int):
+        if not IS_WINDOWS:
+            return
+        try:
+            mon_rc = self._get_primary_monitor_rect()
+            if not mon_rc:
+                return
+            m_left, m_top, m_right, m_bottom = mon_rc
+
+            cur_rc = wintypes.RECT()
+            user32.SystemParametersInfoW(self.SPI_GETWORKAREA, 0, ctypes.byref(cur_rc), 0)
+
+            target_left = m_left if hide_taskbar else (self._orig_work_area[0] if self._orig_work_area else cur_rc.left)
+            target_right = m_right if hide_taskbar else (self._orig_work_area[2] if self._orig_work_area else cur_rc.right)
+            target_top = m_top + max(0, int(reserve_top_px))
+
+            if hide_taskbar:
+                target_bottom = m_bottom
+            else:
+                target_bottom = self._orig_work_area[3] if self._orig_work_area else cur_rc.bottom
+                if target_bottom >= m_bottom:
+                    target_bottom = m_bottom - self._native_tb_height
+
+            if (
+                cur_rc.left != target_left
+                or cur_rc.top != target_top
+                or cur_rc.right != target_right
+                or cur_rc.bottom != target_bottom
+            ):
+                new_rc = wintypes.RECT(target_left, target_top, target_right, target_bottom)
+                # Flag 0 (tanpa SPIF_SENDCHANGE berat agar tidak bikin layar berkedip!)
+                user32.SystemParametersInfoW(self.SPI_SETWORKAREA, 0, ctypes.byref(new_rc), 0)
+        except Exception:
+            pass
+
+    def configure(self, hide_taskbar: bool, reserve_top_px: int = 0):
+        self._ensure_captured()
+        self._hide_active = bool(hide_taskbar)
+        self._reserve_top_px = max(0, int(reserve_top_px))
+        if not IS_WINDOWS:
+            return
+
+        if self._hide_active:
+            self._set_abm_autohide(True)
+            self._show_tray_windows(False)
+        else:
+            restore_autohide = bool(self._orig_abm_state and (self._orig_abm_state & self.ABS_AUTOHIDE))
+            self._set_abm_autohide(restore_autohide)
+            self._show_tray_windows(True)
+
+        self._apply_work_area(self._hide_active, self._reserve_top_px)
+
+    @staticmethod
+    def _is_native_start_or_flyout_active() -> bool:
+        """Jangan ganggu jika user memang sedang membuka Start Menu bawaan Windows."""
+        if not IS_WINDOWS:
+            return False
+        fg = user32.GetForegroundWindow()
+        if not fg:
+            return False
+        cbuf = ctypes.create_unicode_buffer(128)
+        user32.GetClassNameW(fg, cbuf, 128)
+        return cbuf.value in ("Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow")
+
+    @staticmethod
+    def _show_tray_windows(visible: bool):
+        if not IS_WINDOWS:
+            return
+        cmd = 5 if visible else 0
+        try:
+            hwnd_main = user32.FindWindowW("Shell_TrayWnd", None)
+            if hwnd_main and (bool(user32.IsWindowVisible(hwnd_main)) != visible):
+                user32.ShowWindow(hwnd_main, cmd)
+
+            hwnd_btn = user32.FindWindowW("Button", "Start")
+            if hwnd_btn and (bool(user32.IsWindowVisible(hwnd_btn)) != visible):
+                user32.ShowWindow(hwnd_btn, cmd)
+
+            hwnd_sec = user32.FindWindowExW(0, 0, "Shell_SecondaryTrayWnd", None)
+            while hwnd_sec:
+                if bool(user32.IsWindowVisible(hwnd_sec)) != visible:
+                    user32.ShowWindow(hwnd_sec, cmd)
+                hwnd_sec = user32.FindWindowExW(0, hwnd_sec, "Shell_SecondaryTrayWnd", None)
+        except Exception:
+            pass
+
+    def enforce_periodic(self):
+        """Dipanggil berkala (<0.01ms): menjamin Taskbar Windows tidak pernah bocor muncul kembali!"""
+        if not IS_WINDOWS or not self._hide_active:
+            return
+        if self._is_native_start_or_flyout_active():
+            return
+        self._show_tray_windows(False)
+
+    def restore_all(self):
+        """Memulihkan 100% Taskbar Windows & WorkArea asli saat aplikasi keluar."""
+        if not IS_WINDOWS:
+            return
+        was_configured = self._captured
+        self._hide_active = False
+        self._reserve_top_px = 0
+        restore_autohide = bool(self._orig_abm_state and (self._orig_abm_state & self.ABS_AUTOHIDE))
+        if was_configured:
+            self._set_abm_autohide(restore_autohide)
+        self._show_tray_windows(True)
+        try:
+            if was_configured and self._orig_work_area:
+                mon_rc = self._get_primary_monitor_rect()
+                rc = wintypes.RECT(*self._orig_work_area)
+                if mon_rc and rc.bottom >= mon_rc[3] and not restore_autohide:
+                    rc.bottom = mon_rc[3] - self._native_tb_height
+                user32.SystemParametersInfoW(self.SPI_SETWORKAREA, 0, ctypes.byref(rc), 0)
+        except Exception:
+            pass
+
+
+TASKBAR_CONTROLLER = WindowsTaskbarController()
+
+
+def set_window_click_through(hwnd: int, click_through: bool):
+    """
+    Mengaktifkan/menonaktifkan WS_EX_TRANSPARENT pada jendela overlay Qt:
+    Saat tersembunyi (Notch tucked-up atau Dock hidden), 100% klik mouse di setiap piksel
+    tembus sempurna ke tab browser / status bar aplikasi di bawahnya!
+    """
+    if not IS_WINDOWS or not hwnd:
+        return
+    try:
+        WS_EX_TRANSPARENT = 0x00000020
+        WS_EX_LAYERED = 0x00080000
+        ex = user32.GetWindowLongW(wintypes.HWND(hwnd), -20)
+        has_flag = bool(ex & WS_EX_TRANSPARENT)
+        if click_through and not has_flag:
+            user32.SetWindowLongW(wintypes.HWND(hwnd), -20, ex | WS_EX_LAYERED | WS_EX_TRANSPARENT)
+        elif (not click_through) and has_flag:
+            user32.SetWindowLongW(wintypes.HWND(hwnd), -20, ex & ~WS_EX_TRANSPARENT)
+    except Exception:
+        pass
+
+
+def set_windows_taskbar_visible(visible: bool, reserve_top_px: int = 0):
+    """Fungsi helper global untuk menyembunyikan/memulihkan Taskbar Windows secara aman."""
+    if visible and reserve_top_px == 0:
+        TASKBAR_CONTROLLER.restore_all()
+    else:
+        TASKBAR_CONTROLLER.configure(hide_taskbar=(not visible), reserve_top_px=reserve_top_px)
+
+
+def resolve_exe_from_path(fpath: str) -> str:
+    """
+    Mengekstrak nama executable (.exe) dari file .exe langsung MAUPUN shortcut .lnk Windows!
+    Mencegah ikon aplikasi ganda di Dock saat user menyematkan shortcut .lnk.
+    """
+    if not fpath:
+        return ""
+    ext = os.path.splitext(fpath)[1].lower()
+    if ext == ".exe":
+        return os.path.basename(fpath).lower()
+    if ext == ".lnk":
+        try:
+            from PyQt6.QtCore import QFileInfo
+            target = QFileInfo(fpath).symLinkTarget()
+            if target and target.lower().endswith(".exe"):
+                return os.path.basename(target).lower()
+        except Exception:
+            pass
+    return ""
+
+
+# =============================================================================
+# 7. Windows Startup Registry Manager (HKCU Safe Toggle)
+# =============================================================================
+
+def is_autostart_enabled() -> bool:
+    if not IS_WINDOWS:
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ) as key:
+            winreg.QueryValueEx(key, "NusaMacOS")
+            return True
+    except Exception:
+        return False
+
+
+def set_autostart_enabled(enabled: bool) -> bool:
+    if not IS_WINDOWS:
+        return False
+    try:
+        import winreg
+        main_py = os.path.join(os.path.dirname(os.path.abspath(__file__)), "main.py")
+        pythonw = sys.executable.replace("python.exe", "pythonw.exe")
+        if not os.path.exists(pythonw):
+            pythonw = sys.executable
+        cmd = f'"{pythonw}" "{main_py}"'
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE) as key:
+            if enabled:
+                winreg.SetValueEx(key, "NusaMacOS", 0, winreg.REG_SZ, cmd)
+            else:
+                try:
+                    winreg.DeleteValue(key, "NusaMacOS")
+                except FileNotFoundError:
+                    pass
+        return True
+    except Exception:
+        return False
+
+
+# =============================================================================
+# 8. Unified Nusa Configuration Manager
+# =============================================================================
+
+DEFAULT_NUSA_CONFIG = {
+    "theme": "dark_glass",                  # 'dark_glass', 'light_glass', 'oled_black'
+    "performance_mode": "auto",             # 'auto', 'battery', 'ultra'
+    "monitor_index": 0,                     # 0 = Primary monitor
+    "dock": {
+        "auto_hide_mode": "intellihide",    # 'intellihide', 'always_hide', 'always_show'
+        "hide_windows_taskbar": True,
+        "magnification": True,
+        "magnify_strength": 1.42,           # 1.20 .. 1.60
+        "show_running_apps": True,
+        "show_downloads_stack": True,
+        "base_size": DOCK_BASE_ICON_SIZE,
+        "items": [],
+    },
+    "notch": {
+        "enabled": True,
+        "auto_hide_mode": "intellihide",    # 'intellihide' (anti-tutupi tab browser), 'bezel_reserve', 'always_show'
+        "show_hud_popups": True,            # Volume, Brightness, Battery HUD
+        "hide_in_fullscreen": True,         # Sembunyi otomatis saat game/video F11
+        "enable_file_shelf": True,          # AirDrop-like Drop Zone Tray
+        "ambient_album_glow": True,         # Dynamic Apple Music glow
+    },
+}
+
+
+def find_default_pinned_apps() -> list[dict]:
+    """Mendeteksi aplikasi standar di komputer Windows pengguna."""
+    items = []
+
+    chrome_path = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), r"Google\Chrome\Application\chrome.exe")
+    brave_path = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), r"BraveSoftware\Brave-Browser\Application\brave.exe")
+    edge_path = os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), r"Microsoft\Edge\Application\msedge.exe")
+
+    if os.path.exists(chrome_path):
+        items.append({"id": "chrome", "name": "Google Chrome", "path": chrome_path, "match_exe": "chrome.exe", "type": "app"})
+    elif os.path.exists(brave_path):
+        items.append({"id": "brave", "name": "Brave Browser", "path": brave_path, "match_exe": "brave.exe", "type": "app"})
+    elif os.path.exists(edge_path):
+        items.append({"id": "edge", "name": "Microsoft Edge", "path": edge_path, "match_exe": "msedge.exe", "type": "app"})
+
+    vscode_candidates = [
+        os.path.join(os.environ.get("LocalAppData", ""), r"Programs\Microsoft VS Code\Code.exe"),
+        os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), r"Microsoft VS Code\Code.exe"),
+    ]
+    for p in vscode_candidates:
+        if p and os.path.exists(p):
+            items.append({"id": "vscode", "name": "Visual Studio Code", "path": p, "match_exe": "code.exe", "type": "app"})
+            break
+
+    ps_path = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), r"System32\WindowsPowerShell\v1.0\powershell.exe")
+    if os.path.exists(ps_path):
+        items.append({"id": "terminal", "name": "Terminal", "path": ps_path, "match_exe": "powershell.exe", "type": "app"})
+
+    taskmgr_path = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), r"System32\Taskmgr.exe")
+    if os.path.exists(taskmgr_path):
+        items.append({"id": "taskmgr", "name": "Activity Monitor", "path": taskmgr_path, "match_exe": "taskmgr.exe", "type": "app"})
+
+    return items
+
+
+def _deep_merge(base: dict, override: dict) -> dict:
+    result = dict(base)
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(result.get(k), dict):
+            result[k] = _deep_merge(result[k], v)
+        else:
+            result[k] = v
+    return result
+
+
+def load_nusa_config() -> dict:
+    """Memuat nusa_config.json dengan migrasi otomatis dari dock_config.json lama."""
+    cfg = json.loads(json.dumps(DEFAULT_NUSA_CONFIG))
+
+    if os.path.exists(NUSA_CONFIG_FILE):
+        try:
+            with open(NUSA_CONFIG_FILE, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+            cfg = _deep_merge(cfg, saved)
+        except Exception as e:
+            print(f"[NusaConfig] Gagal baca nusa_config.json: {e}")
+    elif os.path.exists(LEGACY_DOCK_CONFIG_FILE):
+        # Migrasi mulus dari dock_config.json lama agar pin aplikasi user tidak hilang!
+        try:
+            with open(LEGACY_DOCK_CONFIG_FILE, "r", encoding="utf-8") as f:
+                old = json.load(f)
+            dock = cfg["dock"]
+            dock["auto_hide_mode"] = "intellihide" if old.get("auto_hide", True) else "always_show"
+            dock["hide_windows_taskbar"] = bool(old.get("hide_windows_taskbar", True))
+            dock["magnification"] = bool(old.get("magnification", True))
+            dock["show_running_apps"] = bool(old.get("show_running_apps", True))
+            dock["base_size"] = float(old.get("base_size", DOCK_BASE_ICON_SIZE))
+            # Filter explorer karena Finder sudah jadi ikon khusus paling kiri Dock macOS
+            raw_items = [
+                it for it in old.get("items", [])
+                if it.get("type") == "app" and it.get("match_exe", "").lower() != "explorer.exe"
+            ]
+            if raw_items:
+                dock["items"] = raw_items
+        except Exception as e:
+            print(f"[NusaConfig] Migrasi dock_config.json: {e}")
+
+    if not cfg["dock"].get("items"):
+        cfg["dock"]["items"] = find_default_pinned_apps()
+        save_nusa_config(cfg)
+    else:
+        for it in cfg["dock"]["items"]:
+            if it.get("type") == "app" and not it.get("match_exe") and it.get("path"):
+                resolved = resolve_exe_from_path(it["path"])
+                if resolved:
+                    it["match_exe"] = resolved
+
+    return cfg
+
+
+def save_nusa_config(cfg: dict):
+    """Menyimpan konfigurasi terpadu ke nusa_config.json."""
+    try:
+        # Pastikan hanya properti bersih yang tersimpan di items
+        clean_cfg = json.loads(json.dumps(cfg))
+        clean_items = []
+        for it in clean_cfg.get("dock", {}).get("items", []):
+            if it.get("type") == "app":
+                clean_items.append({
+                    "id": it.get("id", ""),
+                    "name": it.get("name", ""),
+                    "path": it.get("path", ""),
+                    "match_exe": it.get("match_exe", ""),
+                    "type": "app",
+                })
+        clean_cfg["dock"]["items"] = clean_items
+
+        with open(NUSA_CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(clean_cfg, f, indent=2, ensure_ascii=False)
+    except Exception as e:
+        print(f"[NusaConfig] Gagal simpan konfigurasi: {e}")

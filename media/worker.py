@@ -18,7 +18,7 @@ from media.win32_api import (
 from media.lyrics import fetch_lyrics_from_lrclib
 from media.artwork import fetch_artwork_url, download_artwork_bytes
 
-# Script PowerShell GSMTC dengan kalkulasi presisi tinggi via LastUpdatedTime WinRT
+# Script PowerShell GSMTC hemat RAM dengan kalkulasi posisi presisi tinggi
 POWERSHELL_GSMTC_SCRIPT = r"""
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $ErrorActionPreference = 'SilentlyContinue'
@@ -40,6 +40,7 @@ function Await($WinRtTask, $ResultType) {
 $mgrType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]
 $propType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]
 $mgr = Await ($mgrType::RequestAsync()) $mgrType
+$tick = 0
 
 while ($true) {
     try {
@@ -68,7 +69,6 @@ while ($true) {
             if ($null -ne $tl) {
                 $pos = [double]$tl.Position.TotalSeconds
                 $dur = [double]$tl.EndTime.TotalSeconds
-                # Kompensasi posisi waktu nyata: tambahkan selisih detik sejak snapshot LastUpdatedTime
                 if ($isPlaying -and $null -ne $tl.LastUpdatedTime -and $tl.LastUpdatedTime.Ticks -gt 0) {
                     $now = [DateTimeOffset]::UtcNow
                     $diff = ($now - $tl.LastUpdatedTime.ToUniversalTime()).TotalSeconds
@@ -94,15 +94,22 @@ while ($true) {
     } catch {
         Write-Output '{"has_media":false}'
     }
-    Start-Sleep -Milliseconds 600
+    $tick++
+    if ($tick -ge 90) {
+        $tick = 0
+        [System.GC]::Collect()
+    }
+    Start-Sleep -Milliseconds 850
 }
 """
 
 
 class MediaWorker(QObject):
     """
-    Worker background Dual-Engine (GSMTC + Win32 Fallback),
-    Pencari Lirik Tersinkronisasi LRCLIB, dan Cover Art Resmi iTunes.
+    Worker background Dual-Engine (GSMTC + Win32 Fallback) yang sangat hemat CPU/RAM:
+    - Tidak memancarkan sinyal Qt berulang saat lagu dijeda / idle (0% CPU saat diam).
+    - Mempertahankan kapitalisasi asli judul & artis lagu.
+    - Pencari Lirik Tersinkronisasi LRCLIB & Cover Art Resmi iTunes.
     """
     media_updated = pyqtSignal(dict)
     lyrics_updated = pyqtSignal(list, str)
@@ -112,6 +119,8 @@ class MediaWorker(QObject):
         super().__init__()
         self.running = True
         self.current_track_key = ""
+        self.display_title = "Tidak ada musik"
+        self.display_artist = "Putar Spotify / YouTube"
         self.track_duration = 210.0
         self.current_position = 0.0
         self.local_anchor_time = time.monotonic()
@@ -119,12 +128,28 @@ class MediaWorker(QObject):
         self.manual_offset = 0.0
         self.current_art_key = ""
         self.ps_process = None
+        self._last_emitted_state = None
+        self._last_art_bytes = b""
 
     def start_worker(self):
-        # 1. Thread pembaca GSMTC / Win32
         threading.Thread(target=self._run_media_listener, daemon=True).start()
-        # 2. Thread pemancar waktu halus (High-frequency clock, 60fps / 16ms accuracy)
         threading.Thread(target=self._run_clock_emitter, daemon=True).start()
+
+    def get_snapshot(self) -> dict:
+        """Snapshot status media saat ini untuk Control Center / widget lain."""
+        if self.is_playing:
+            live_pos = self.current_position + (time.monotonic() - self.local_anchor_time) + self.manual_offset
+        else:
+            live_pos = self.current_position + self.manual_offset
+        return {
+            "has_media": bool(self.current_track_key),
+            "title": self.display_title,
+            "artist": self.display_artist,
+            "is_playing": self.is_playing,
+            "position": max(0.0, min(live_pos, self.track_duration)),
+            "duration": max(1.0, self.track_duration),
+            "art_bytes": self._last_art_bytes,
+        }
 
     def _run_media_listener(self):
         if not IS_WINDOWS:
@@ -165,23 +190,42 @@ class MediaWorker(QObject):
                 except Exception:
                     pass
         except Exception:
-            # Fallback murni Win32 loop
             while self.running:
                 data = detect_playing_media_win32_fallback()
                 self._process_media_data(data)
-                time.sleep(1.0)
+                time.sleep(1.2)
+
+    def _emit_if_changed(self, payload: dict, force: bool = False):
+        if not self.running:
+            return
+        sig = (
+            payload.get("title"),
+            payload.get("artist"),
+            payload.get("is_playing"),
+            round(payload.get("position", 0.0), 1),
+            round(payload.get("duration", 0.0), 1),
+        )
+        if force or sig != self._last_emitted_state:
+            self._last_emitted_state = sig
+            self.media_updated.emit(payload)
 
     def _process_media_data(self, data: dict):
         if not data.get("has_media") or not data.get("title"):
+            was_active = bool(self.current_track_key) or self.is_playing
             self.is_playing = False
             self.current_position = 0.0
-            self.media_updated.emit({
-                "title": "Tidak ada musik",
-                "artist": "Putar Spotify / YouTube",
-                "is_playing": False,
-                "position": 0.0,
-                "duration": 0.0,
-            })
+            self.current_track_key = ""
+            self.display_title = "Tidak ada musik"
+            self.display_artist = "Putar Spotify / YouTube"
+            if was_active or self._last_emitted_state is None:
+                self._emit_if_changed({
+                    "has_media": False,
+                    "title": self.display_title,
+                    "artist": self.display_artist,
+                    "is_playing": False,
+                    "position": 0.0,
+                    "duration": 0.0,
+                }, force=True)
             return
 
         raw_title = data.get("title", "")
@@ -196,9 +240,11 @@ class MediaWorker(QObject):
         if reported_dur > 5.0:
             self.track_duration = reported_dur
 
-        # Lagu Baru Berputar
+        # Lagu baru terdeteksi
         if track_key != self.current_track_key and clean_title:
             self.current_track_key = track_key
+            self.display_title = clean_title
+            self.display_artist = clean_artist or "Artis Tidak Diketahui"
             self.is_playing = is_playing
             self.current_position = max(0.0, reported_pos)
             self.local_anchor_time = time.monotonic()
@@ -206,59 +252,72 @@ class MediaWorker(QObject):
             if reported_dur <= 5.0:
                 self.track_duration = 210.0
 
-            # Cari Lirik & Artwork di Background Thread
+            self._emit_if_changed({
+                "has_media": True,
+                "title": self.display_title,
+                "artist": self.display_artist,
+                "is_playing": self.is_playing,
+                "position": self.current_position,
+                "duration": max(1.0, self.track_duration),
+            }, force=True)
+
             threading.Thread(
                 target=self._fetch_lyrics_and_art,
                 args=(clean_title, clean_artist, raw_title, self.track_duration),
                 daemon=True,
             ).start()
         else:
-            # Lagu Sama: sinkronisasikan clock lokal dengan GSMTC jika ada pergeseran (seek)
+            prev_playing = self.is_playing
             self.is_playing = is_playing
             if is_playing:
-                # Hitung posisi lokal saat ini
                 local_elapsed = self.current_position + (time.monotonic() - self.local_anchor_time)
                 drift = abs(local_elapsed - reported_pos)
                 if drift > 1.8:
-                    # User melakukan seek bar di Spotify / YouTube: update langsung
                     self.current_position = reported_pos
                     self.local_anchor_time = time.monotonic()
                 else:
-                    # Nudge halus untuk mengoreksi drift milidetik tanpa melompat
-                    self.current_position += (reported_pos - local_elapsed) * 0.20
+                    self.current_position += (reported_pos - local_elapsed) * 0.22
             else:
                 self.current_position = reported_pos
                 self.local_anchor_time = time.monotonic()
 
+            if prev_playing != is_playing:
+                self._emit_if_changed({
+                    "has_media": True,
+                    "title": self.display_title,
+                    "artist": self.display_artist,
+                    "is_playing": self.is_playing,
+                    "position": max(0.0, min(self.current_position, self.track_duration)),
+                    "duration": max(1.0, self.track_duration),
+                }, force=True)
+
     def _run_clock_emitter(self):
-        """Loop clock 30 FPS untuk memberikan posisi real-time yang mulus ke UI."""
+        """
+        Loop pemancar waktu hemat CPU:
+        - Saat musik berputar: ~15 FPS halus (cukup presisi untuk scrubber & lirik karaoke).
+        - Saat dijeda/idle: Tidur 350ms dan TIDAK memancarkan sinyal duplikat ke UI!
+        """
         while self.running:
             try:
-                if self.is_playing:
+                if self.is_playing and self.current_track_key:
                     now_mono = time.monotonic()
                     live_pos = self.current_position + (now_mono - self.local_anchor_time) + self.manual_offset
-                else:
-                    live_pos = self.current_position + self.manual_offset
-
-                # Emit posisi presisi ke UI jika track aktif
-                if self.current_track_key and self.running:
-                    parts = self.current_track_key.split("|", 1)
-                    artist = parts[0].title() if len(parts) > 0 else ""
-                    title = parts[1].title() if len(parts) > 1 else ""
-                    self.media_updated.emit({
-                        "title": title,
-                        "artist": artist,
-                        "is_playing": self.is_playing,
+                    self._emit_if_changed({
+                        "has_media": True,
+                        "title": self.display_title,
+                        "artist": self.display_artist,
+                        "is_playing": True,
                         "position": max(0.0, min(live_pos, self.track_duration)),
                         "duration": max(1.0, self.track_duration),
                     })
+                    time.sleep(0.066)  # ~15 FPS mulus & 2x lebih hemat CPU
+                else:
+                    time.sleep(0.35)
             except Exception:
                 break
-            time.sleep(0.033)  # ~30fps clock sync
 
     def _fetch_lyrics_and_art(self, clean_title: str, clean_artist: str, raw_title: str, duration: float):
         try:
-            # 1. Ambil Lirik
             if self.running:
                 self.lyrics_updated.emit([], f"Mencari lirik: {clean_title}...")
             parsed, sync_type, lrc_dur = fetch_lyrics_from_lrclib(clean_title, clean_artist, raw_title, duration)
@@ -272,22 +331,25 @@ class MediaWorker(QObject):
             else:
                 self.lyrics_updated.emit([], f"Lirik '{clean_title}' belum tersedia")
 
-            # 2. Ambil Cover Art Resmi dari iTunes
             art_key = f"{clean_artist.lower()}|{clean_title.lower()}"
             if art_key != self.current_art_key:
                 self.current_art_key = art_key
                 art_url = fetch_artwork_url(clean_title, clean_artist)
                 if not self.running:
                     return
-                if art_url:
-                    img_bytes = download_artwork_bytes(art_url)
-                    if self.running:
-                        self.artwork_updated.emit(img_bytes if img_bytes else b"")
-                else:
-                    if self.running:
-                        self.artwork_updated.emit(b"")
+                img_bytes = download_artwork_bytes(art_url) if art_url else b""
+                self._last_art_bytes = img_bytes if img_bytes else b""
+                if self.running:
+                    self.artwork_updated.emit(self._last_art_bytes)
         except Exception:
             pass
+
+    def seek_to_ratio(self, ratio: float):
+        """Mengatur offset posisi tampilan lokal saat user menggeser scrubber."""
+        ratio = max(0.0, min(1.0, float(ratio)))
+        target_sec = ratio * max(1.0, self.track_duration)
+        self.current_position = target_sec
+        self.local_anchor_time = time.monotonic()
 
     def adjust_lyric_offset(self, delta_seconds: float):
         self.manual_offset += delta_seconds
@@ -312,5 +374,10 @@ class MediaWorker(QObject):
         if self.ps_process:
             try:
                 self.ps_process.terminate()
+                self.ps_process.wait(timeout=0.6)
             except Exception:
-                pass
+                try:
+                    self.ps_process.kill()
+                except Exception:
+                    pass
+            self.ps_process = None
