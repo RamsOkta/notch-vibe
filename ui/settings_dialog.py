@@ -91,6 +91,8 @@ def _make_setting_row(title: str, subtitle: str, right_widget: QWidget) -> QWidg
     lbl = QLabel(title)
     lbl.setFont(QFont(UI_FONT, 9, QFont.Weight.DemiBold))
     lbl.setStyleSheet(f"color: #F3F4F6; font-family: {FONT_FAMILY}; background: transparent;")
+    row.lbl_title = lbl
+    row.lbl_sub = None
     col.addWidget(lbl)
     if subtitle:
         sub = QLabel(subtitle)
@@ -98,6 +100,7 @@ def _make_setting_row(title: str, subtitle: str, right_widget: QWidget) -> QWidg
         sub.setFont(QFont(UI_FONT, 8))
         sub.setStyleSheet(f"color: rgba(255, 255, 255, 0.48); font-family: {FONT_FAMILY}; background: transparent;")
         col.addWidget(sub)
+        row.lbl_sub = sub
 
     lay.addLayout(col, stretch=1)
     lay.addWidget(right_widget, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -144,6 +147,7 @@ class GedsSettingsDialog(QDialog):
         dock_cfg = self.cfg.setdefault("dock", {})
         self.pinned_apps = [it for it in dock_cfg.get("items", []) if it.get("type") == "app"]
         self.icon_provider = QFileIconProvider()
+        self._i18n_rows: list[tuple[QWidget, str, str]] = []
 
         self._init_ui()
         self._load_values()
@@ -356,6 +360,45 @@ class GedsSettingsDialog(QDialog):
         self.btn_cancel.setText(tr("set_cancel"))
         self.btn_save.setText(tr("set_save"))
 
+        for rw, t_key, s_key in self._i18n_rows:
+            if getattr(rw, "lbl_title", None) is not None:
+                rw.lbl_title.setText(tr(t_key))
+            if getattr(rw, "lbl_sub", None) is not None and s_key:
+                rw.lbl_sub.setText(tr(s_key))
+
+        # Perbarui combobox & tombol tab Pinned Apps secara langsung
+        self.lbl_pin_tip.setText(tr("set_pin_tip"))
+        self.btn_pin_add.setText(tr("set_pin_add"))
+        self.btn_pin_del.setText(tr("set_pin_del"))
+        self.btn_pin_up.setText(tr("set_pin_up"))
+        self.btn_pin_dn.setText(tr("set_pin_dn"))
+
+        for i, k in enumerate(("set_ah_intel", "set_ah_hide", "set_ah_show")):
+            self.cmb_autohide.setItemText(i, tr(k))
+        for i, k in enumerate(("set_nm_intel", "set_nm_bezel", "set_nm_always")):
+            self.cmb_notch_mode.setItemText(i, tr(k))
+        for i, k in enumerate(("set_hs_in", "set_hs_edge", "set_hs_circ")):
+            self.cmb_hud_style.setItemText(i, tr(k))
+        for i, k in enumerate(("set_is_min", "set_is_orb", "set_is_wave")):
+            self.cmb_idle_style.setItemText(i, tr(k))
+        for i, k in enumerate(("set_perf_auto", "set_perf_bat", "set_perf_ultra")):
+            self.cmb_perf.setItemText(i, tr(k))
+
+        screens = QApplication.screens()
+        for idx, scr in enumerate(screens):
+            if idx < self.cmb_monitor.count():
+                g = scr.geometry()
+                hz = int(round(scr.refreshRate() or 60))
+                ptag = tr("set_mon_primary") if scr == QApplication.primaryScreen() else ""
+                self.cmb_monitor.setItemText(
+                    idx, tr("set_mon_item", num=idx + 1, w=g.width(), h=g.height(), hz=hz, tag=ptag)
+                )
+
+    def _row(self, title_key: str, sub_key: str, widget: QWidget) -> QWidget:
+        rw = _make_setting_row(tr(title_key), tr(sub_key), widget)
+        self._i18n_rows.append((rw, title_key, sub_key))
+        return rw
+
     def reject(self):
         set_app_language(self.cfg.get("language", "auto"))
         super().reject()
@@ -399,23 +442,23 @@ class GedsSettingsDialog(QDialog):
         mw_lay.addWidget(self.sw_magnify)
 
         self.cmb_autohide = QComboBox()
-        self.cmb_autohide.addItem("Intellihide Cerdas (Fullscreen)", "intellihide")
-        self.cmb_autohide.addItem("Selalu Auto-Hide (Khas macOS)", "always_hide")
-        self.cmb_autohide.addItem("Selalu Tampil", "always_show")
+        self.cmb_autohide.addItem(tr("set_ah_intel"), "intellihide")
+        self.cmb_autohide.addItem(tr("set_ah_hide"), "always_hide")
+        self.cmb_autohide.addItem(tr("set_ah_show"), "always_show")
 
         self.sw_hide_taskbar = MacSwitch(True)
         self.sw_running = MacSwitch(True)
         self.sw_downloads = MacSwitch(True)
 
         card1 = _make_group_card([
-            _make_setting_row("Ukuran Ikon Dock", "Skala otomatis jika aplikasi terlalu banyak agar tidak keluar layar.", size_wrap),
-            _make_setting_row("Efek Magnifikasi Hover", "Memperbesar ikon secara organik saat kursor melintas.", mag_wrap),
-            _make_setting_row("Mode Auto-Hide Dock", "Pilih kapan Dock bersembunyi dan muncul otomatis.", self.cmb_autohide),
+            self._row("set_dock_size", "set_dock_size_sub", size_wrap),
+            self._row("set_dock_mag", "set_dock_mag_sub", mag_wrap),
+            self._row("set_dock_autohide", "set_dock_autohide_sub", self.cmb_autohide),
         ])
         card2 = _make_group_card([
-            _make_setting_row("Sembunyikan Taskbar Bawaan Windows", "Gantikan penuh Taskbar Windows (otomatis pulih saat keluar).", self.sw_hide_taskbar),
-            _make_setting_row("Tampilkan Aplikasi yang Sedang Berjalan", "Deteksi otomatis jendela aktif & minimized dengan titik putih.", self.sw_running),
-            _make_setting_row("Tampilkan Folder Stack Unduhan (Downloads)", "Akses cepat 14 file terbaru & drag-out dari Dock.", self.sw_downloads),
+            self._row("set_dock_hidetb", "set_dock_hidetb_sub", self.sw_hide_taskbar),
+            self._row("set_dock_running", "set_dock_running_sub", self.sw_running),
+            self._row("set_dock_stack", "set_dock_stack_sub", self.sw_downloads),
         ])
 
         lay.addWidget(card1)
@@ -430,10 +473,10 @@ class GedsSettingsDialog(QDialog):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(10)
 
-        hint = QLabel("Tip: Anda juga bisa menyeret ikon langsung di Dock untuk mengurutkan, atau menyeret ke atas untuk melepas (Unpin).")
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color: rgba(255,255,255,0.52); font-size: 11px;")
-        lay.addWidget(hint)
+        self.lbl_pin_tip = QLabel(tr("set_pin_tip"))
+        self.lbl_pin_tip.setWordWrap(True)
+        self.lbl_pin_tip.setStyleSheet("color: rgba(255,255,255,0.52); font-size: 11px;")
+        lay.addWidget(self.lbl_pin_tip)
 
         body = QHBoxLayout()
         body.setSpacing(12)
@@ -445,16 +488,16 @@ class GedsSettingsDialog(QDialog):
 
         btns = QVBoxLayout()
         btns.setSpacing(8)
-        b_add = QPushButton("+ Tambah Aplikasi...")
-        b_add.clicked.connect(self._on_add_app)
-        b_del = QPushButton("Hapus")
-        b_del.clicked.connect(self._on_remove_app)
-        b_up = QPushButton("▲ Geser Kiri/Atas")
-        b_up.clicked.connect(self._on_move_up)
-        b_dn = QPushButton("▼ Geser Kanan/Bawah")
-        b_dn.clicked.connect(self._on_move_down)
+        self.btn_pin_add = QPushButton(tr("set_pin_add"))
+        self.btn_pin_add.clicked.connect(self._on_add_app)
+        self.btn_pin_del = QPushButton(tr("set_pin_del"))
+        self.btn_pin_del.clicked.connect(self._on_remove_app)
+        self.btn_pin_up = QPushButton(tr("set_pin_up"))
+        self.btn_pin_up.clicked.connect(self._on_move_up)
+        self.btn_pin_dn = QPushButton(tr("set_pin_dn"))
+        self.btn_pin_dn.clicked.connect(self._on_move_down)
 
-        for b in (b_add, b_del, b_up, b_dn):
+        for b in (self.btn_pin_add, self.btn_pin_del, self.btn_pin_up, self.btn_pin_dn):
             btns.addWidget(b)
         btns.addStretch()
         body.addLayout(btns)
@@ -485,19 +528,19 @@ class GedsSettingsDialog(QDialog):
 
         self.sw_notch_en = MacSwitch(True)
         self.cmb_notch_mode = QComboBox()
-        self.cmb_notch_mode.addItem("Intellihide Cerdas (Anti-Tutupi Tab)", "intellihide")
-        self.cmb_notch_mode.addItem("MacBook Bezel (Turunkan Batas Layar)", "bezel_reserve")
-        self.cmb_notch_mode.addItem("Selalu Tampil di Atas", "always_show")
+        self.cmb_notch_mode.addItem(tr("set_nm_intel"), "intellihide")
+        self.cmb_notch_mode.addItem(tr("set_nm_bezel"), "bezel_reserve")
+        self.cmb_notch_mode.addItem(tr("set_nm_always"), "always_show")
 
         self.cmb_hud_style = QComboBox()
-        self.cmb_hud_style.addItem("Di Dalam Notch (Standar)", "in_notch")
-        self.cmb_hud_style.addItem("Kapsul Tepi Layar (Edge Pill)", "edge_pill")
-        self.cmb_hud_style.addItem("Gauge Melingkar (Circular)", "circular_gauge")
+        self.cmb_hud_style.addItem(tr("set_hs_in"), "in_notch")
+        self.cmb_hud_style.addItem(tr("set_hs_edge"), "edge_pill")
+        self.cmb_hud_style.addItem(tr("set_hs_circ"), "circular_gauge")
 
         self.cmb_idle_style = QComboBox()
-        self.cmb_idle_style.addItem("Minimalis (Hemat Daya 0% CPU)", "minimal")
-        self.cmb_idle_style.addItem("Bola Berdenyut (Breathing Orb)", "breathing_orb")
-        self.cmb_idle_style.addItem("Kilau Spektrum (Waveform Glow)", "waveform_glow")
+        self.cmb_idle_style.addItem(tr("set_is_min"), "minimal")
+        self.cmb_idle_style.addItem(tr("set_is_orb"), "breathing_orb")
+        self.cmb_idle_style.addItem(tr("set_is_wave"), "waveform_glow")
 
         self.sw_notch_peek = MacSwitch(True)
         self.sw_notch_hud = MacSwitch(True)
@@ -526,26 +569,26 @@ class GedsSettingsDialog(QDialog):
         fw_lay.addWidget(self.lbl_full_bat)
 
         card1 = _make_group_card([
-            _make_setting_row("Aktifkan MacBook Dynamic Notch", "Tampilkan Dynamic Notch di bagian atas tengah layar.", self.sw_notch_en),
-            _make_setting_row("Perilaku Notch terhadap Tab Aplikasi", "Intellihide naik saat browser fullscreen agar tab bebas diklik (tahan kursor di garis atas untuk panggil).", self.cmb_notch_mode),
-            _make_setting_row("Gaya Tampilan HUD (Alt HUD Styles)", "Pilih HUD menyatu di Notch, kapsul melayang di pojok, atau gauge melingkar.", self.cmb_hud_style),
-            _make_setting_row("Animasi Saat Idle (Custom Idle)", "Pilih efek visual ketika musik tidak sedang berputar.", self.cmb_idle_style),
-            _make_setting_row("Peek on Hover (Kontrol Ringkas Saat Hover)", "Arahkan kursor ke pill untuk kontrol musik cepat tanpa membuka laci penuh.", self.sw_notch_peek),
+            self._row("set_notch_en", "set_notch_en_sub", self.sw_notch_en),
+            self._row("set_notch_mode", "set_notch_mode_sub", self.cmb_notch_mode),
+            self._row("set_hud_style", "set_hud_style_sub", self.cmb_hud_style),
+            self._row("set_idle_style", "set_idle_style_sub", self.cmb_idle_style),
+            self._row("set_notch_peek", "set_notch_peek_sub", self.sw_notch_peek),
         ])
         card2 = _make_group_card([
-            _make_setting_row("Hardware HUD Pop-up (Volume & Layar)", "Muncul otomatis saat mengubah volume, kecerahan, atau mencolok charger.", self.sw_notch_hud),
-            _make_setting_row("Caps Lock HUD", "Tampilkan konfirmasi singkat saat tombol Caps Lock aktif/mati.", self.sw_notch_caps),
-            _make_setting_row("Target Notifikasi Baterai Penuh", "Peringatan saat daya mencapai batas untuk mencabut charger.", full_wrap),
-            _make_setting_row("Download & USB Eject Alerts", "Island instan saat unduhan selesai atau USB Drive dicolokkan.", self.sw_notch_dl),
-            _make_setting_row("USB One-Tap Eject", "Munculkan tombol cepat Eject aman saat flashdisk terdeteksi.", self.sw_notch_usb),
+            self._row("set_notch_hud", "set_notch_hud_sub", self.sw_notch_hud),
+            self._row("set_notch_caps", "set_notch_caps_sub", self.sw_notch_caps),
+            self._row("set_notch_bat", "set_notch_bat_sub", full_wrap),
+            self._row("set_notch_dl", "set_notch_dl_sub", self.sw_notch_dl),
+            self._row("set_notch_usb", "set_notch_usb_sub", self.sw_notch_usb),
         ])
         card3 = _make_group_card([
-            _make_setting_row("Spektrum Audio Live (CoreAudio Peak)", "Bar spektrum musik bereaksi langsung terhadap level suara sistem.", self.sw_notch_spec),
-            _make_setting_row("Ambient Glow Warna Cover Album", "Cahaya lembut dinamis mengikuti warna sampul lagu yang sedang diputar.", self.sw_notch_glow),
-            _make_setting_row("Sembunyikan dari Screen Capture / Share", "Jaga privasi Notch agar tidak terekam saat rapat Zoom/Meet/OBS.", self.sw_notch_cap_hide),
-            _make_setting_row("Sembunyi Otomatis saat Video / Game F11", "Menghilang total ketika menonton video atau bermain game layar penuh.", self.sw_notch_fs),
-            _make_setting_row("AirDrop File Shelf & Image/Zip Tools", "Aktifkan drop zone file dengan konverter gambar & kompresi ZIP offline.", self.sw_notch_shelf),
-            _make_setting_row("Developer Local HTTP API (127.0.0.1:9999)", "Izinkan skrip lokal mengirim live activity ke Notch (Nonaktif secara default).", self.sw_notch_api),
+            self._row("set_notch_spec", "set_notch_spec_sub", self.sw_notch_spec),
+            self._row("set_notch_glow", "set_notch_glow_sub", self.sw_notch_glow),
+            self._row("set_notch_cap_hide", "set_notch_cap_hide_sub", self.sw_notch_cap_hide),
+            self._row("set_notch_fs", "set_notch_fs_sub", self.sw_notch_fs),
+            self._row("set_notch_shelf", "set_notch_shelf_sub", self.sw_notch_shelf),
+            self._row("set_notch_api", "set_notch_api_sub", self.sw_notch_api),
         ])
         lay.addWidget(card1)
         lay.addWidget(card2)
@@ -576,26 +619,26 @@ class GedsSettingsDialog(QDialog):
         )
 
         self.cmb_perf = QComboBox()
-        self.cmb_perf.addItem("Otomatis / Adaptif (Direkomendasikan)", "auto")
-        self.cmb_perf.addItem("Hemat Baterai (Laptop Ringan / 4GB)", "battery")
-        self.cmb_perf.addItem("Ultra Mulus (60–144 FPS Penuh)", "ultra")
+        self.cmb_perf.addItem(tr("set_perf_auto"), "auto")
+        self.cmb_perf.addItem(tr("set_perf_bat"), "battery")
+        self.cmb_perf.addItem(tr("set_perf_ultra"), "ultra")
 
         self.cmb_monitor = QComboBox()
         screens = QApplication.screens()
         for idx, scr in enumerate(screens):
             g = scr.geometry()
             hz = int(round(scr.refreshRate() or 60))
-            primary_tag = " [Utama]" if scr == QApplication.primaryScreen() else ""
-            self.cmb_monitor.addItem(f"Layar {idx + 1}: {g.width()}x{g.height()} ({hz}Hz){primary_tag}", idx)
+            primary_tag = tr("set_mon_primary") if scr == QApplication.primaryScreen() else ""
+            self.cmb_monitor.addItem(tr("set_mon_item", num=idx + 1, w=g.width(), h=g.height(), hz=hz, tag=primary_tag), idx)
 
         self.sw_autostart = MacSwitch(is_autostart_enabled())
 
         card = _make_group_card([
-            _make_setting_row(tr("set_lang_label"), tr("set_lang_sub"), self.cmb_language),
-            _make_setting_row("Tema Kaca macOS", "Berlaku serentak untuk Dock, Spotlight Search, Control Center, & Stack.", self.cmb_theme),
-            _make_setting_row("Profil Performa Laptop", "Menyesuaikan FPS animasi & interval pemindaian agar mulus di spek apa pun.", self.cmb_perf),
-            _make_setting_row("Target Monitor (Multi-Display)", "Pilih monitor tempat Dock dan Notch ditampilkan.", self.cmb_monitor),
-            _make_setting_row("Jalankan Otomatis Saat Windows Nyala", "Otomatis memulai Geds N&D (Notch & Dock) ketika masuk ke Windows.", self.sw_autostart),
+            self._row("set_lang_label", "set_lang_sub", self.cmb_language),
+            self._row("set_theme", "set_theme_sub", self.cmb_theme),
+            self._row("set_perf", "set_perf_sub", self.cmb_perf),
+            self._row("set_mon", "set_mon_sub", self.cmb_monitor),
+            self._row("set_autostart", "set_autostart_sub", self.sw_autostart),
         ])
         lay.addWidget(card)
         lay.addStretch()
@@ -686,8 +729,8 @@ class GedsSettingsDialog(QDialog):
 
     def _on_add_app(self):
         fpath, _ = QFileDialog.getOpenFileName(
-            self, "Pilih Aplikasi untuk Disematkan", "C:\\",
-            "Aplikasi / Shortcut (*.exe *.lnk);;Semua File (*.*)"
+            self, tr("set_pin_dlg_title"), "C:\\",
+            tr("set_pin_dlg_filter")
         )
         if fpath:
             base = os.path.splitext(os.path.basename(fpath))[0]
@@ -727,8 +770,8 @@ class GedsSettingsDialog(QDialog):
 
     def _on_reset(self):
         ans = QMessageBox.question(
-            self, "Reset Konfigurasi",
-            "Kembalikan seluruh pengaturan Dock, Notch, & Performa ke standar awal?",
+            self, tr("set_reset_title"),
+            tr("set_reset_msg"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         )
         if ans == QMessageBox.StandardButton.Yes:

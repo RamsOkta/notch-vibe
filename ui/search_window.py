@@ -161,7 +161,7 @@ class LivingSearch(QWidget):
         self.preview_title.setWordWrap(True)
         preview_layout.addWidget(self.preview_title)
 
-        self.preview_badge = QLabel("Aplikasi")
+        self.preview_badge = QLabel(tr("spot_app"))
         self.preview_badge.setFont(QFont(UI_FONT, 9, QFont.Weight.Medium))
         self.preview_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         preview_layout.addWidget(self.preview_badge, alignment=Qt.AlignmentFlag.AlignCenter)
@@ -174,7 +174,7 @@ class LivingSearch(QWidget):
 
         preview_layout.addStretch()
 
-        self.preview_action_btn = QLabel("↵ Buka")
+        self.preview_action_btn = QLabel(tr("spot_enter_open"))
         self.preview_action_btn.setFont(QFont(UI_FONT, 9, QFont.Weight.Bold))
         self.preview_action_btn.setAlignment(Qt.AlignmentFlag.AlignCenter)
         preview_layout.addWidget(self.preview_action_btn, alignment=Qt.AlignmentFlag.AlignCenter)
@@ -363,18 +363,18 @@ class LivingSearch(QWidget):
                 "name": f"= {calc_res}",
                 "path": calc_res,
                 "type": "calc",
-                "category": "Kalkulator Spotlight",
-                "desc": f"{raw}  =  {calc_res}\nTekan Enter untuk menyalin hasil ke clipboard",
+                "category": tr("spot_calc_cat"),
+                "desc": tr("spot_calc_desc", raw=raw, res=calc_res),
             })
 
         # 2. Deteksi URL Web Langsung
         if URL_PATTERN.match(raw):
             url = raw if raw.startswith(("http://", "https://")) else f"https://{raw}"
             results.append({
-                "name": f"Buka Situs  {raw}",
+                "name": tr("spot_open_site", raw=raw),
                 "path": url,
                 "type": "web",
-                "category": "Situs Web",
+                "category": tr("spot_web_cat"),
                 "desc": url,
             })
 
@@ -394,11 +394,11 @@ class LivingSearch(QWidget):
 
         # 4. Pencarian Google Web Fallback
         results.append({
-            "name": f'Cari di Web "{raw}"',
+            "name": tr("spot_search_web", raw=raw),
             "path": f"https://www.google.com/search?q={raw}",
             "type": "web",
-            "category": "Pencarian Web",
-            "desc": "Buka hasil pencarian di browser default",
+            "category": tr("spot_web_search_cat"),
+            "desc": tr("spot_web_search_desc"),
         })
 
         self._populate_results(results)
@@ -411,7 +411,7 @@ class LivingSearch(QWidget):
             self.results_list.addItem(list_item)
 
         total_count = self.results_list.count()
-        self.results_count_lbl.setText(f"{total_count} hasil ditemukan" if total_count > 0 else "")
+        self.results_count_lbl.setText(tr("spot_count", n=total_count) if total_count > 0 else "")
 
         if total_count > 0:
             self.results_list.setCurrentRow(0)
@@ -425,7 +425,7 @@ class LivingSearch(QWidget):
         name = item.get("name", "")
         path = item.get("path", "")
         item_type = item.get("type", "app")
-        category = item.get("category", "Aplikasi Windows")
+        category = item.get("category", tr("spot_default_cat"))
         desc = item.get("desc", path)
 
         icon_pix = self._get_icon_for_item(name, path, item_type)

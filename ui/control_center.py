@@ -176,11 +176,11 @@ class ControlCenterPopup(QWidget):
 
         left_conn = QVBoxLayout()
         left_conn.setSpacing(8)
-        self.tile_wifi = _BentoTileButton("Wi-Fi", "Memeriksa...", active_blue=True)
+        self.tile_wifi = _BentoTileButton("Wi-Fi", tr("cc_checking"), active_blue=True)
         self.tile_wifi.set_badge_glyph("W")
         self.tile_wifi.clicked.connect(lambda: self._open_uri("ms-settings:network-wifi"))
 
-        self.tile_bt = _BentoTileButton("Bluetooth", "Perangkat", active_blue=True)
+        self.tile_bt = _BentoTileButton("Bluetooth", tr("cc_bt_devices"), active_blue=True)
         self.tile_bt.set_badge_glyph("B")
         self.tile_bt.clicked.connect(lambda: self._open_uri("ms-settings:bluetooth"))
 
@@ -351,7 +351,7 @@ class ControlCenterPopup(QWidget):
             self.lbl_disp_val.setText(f"{br}%")
         else:
             self.slider_bright.set_hw_supported(False)
-            self.lbl_disp_val.setText("Monitor Eksternal")
+            self.lbl_disp_val.setText(tr("cc_ext_monitor"))
 
         # 3. Battery
         pct, chg, _ = get_battery_details()
@@ -377,11 +377,14 @@ class ControlCenterPopup(QWidget):
 
     def apply_language(self):
         self.lbl_cc_title.setText(tr("cc_title"))
+        self.tile_bt.lbl_sub.setText(tr("cc_bt_devices"))
         self.tile_cfg.lbl_title.setText(tr("cc_settings"))
         self.lbl_disp.setText(tr("cc_display"))
         self.lbl_snd.setText(tr("cc_sound"))
         self.btn_snip.setText(tr("cc_snip"))
         self.btn_lock.setText(tr("cc_lock"))
+        if self.lbl_disp_val.text() in ("Monitor Eksternal", "External Monitor", "外部モニター"):
+            self.lbl_disp_val.setText(tr("cc_ext_monitor"))
         if not self.media_worker or self.media_worker.get_snapshot().get("title") in ("", "Tidak ada musik"):
             self.lbl_m_title.setText(tr("no_music"))
             self.lbl_m_artist.setText(tr("play_hint"))

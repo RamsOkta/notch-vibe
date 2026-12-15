@@ -2117,46 +2117,122 @@ class SharedAppCatalog:
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._items: list[dict] = self.get_builtin_commands()
+        self._discovered_items: list[dict] = []
         self._started = False
 
     @staticmethod
     def get_builtin_commands() -> list[dict]:
+        from core.i18n import get_app_language
+        lang = get_app_language()
+        if lang == "id":
+            return [
+                {"name": "Pengaturan Windows (Settings)", "path": "ms-settings:", "type": "settings", "category": "Pengaturan Sistem", "desc": "Pusat pengaturan utama Windows"},
+                {"name": "Wi-Fi & Jaringan Internet", "path": "ms-settings:network-wifi", "type": "settings", "category": "Jaringan", "desc": "Kelola koneksi Wi-Fi dan adapter"},
+                {"name": "Bluetooth & Perangkat", "path": "ms-settings:bluetooth", "type": "settings", "category": "Perangkat", "desc": "Hubungkan headphone, mouse, dan printer"},
+                {"name": "Tampilan & Layar (Display)", "path": "ms-settings:display", "type": "settings", "category": "Tampilan", "desc": "Resolusi layar, refresh rate, kecerahan"},
+                {"name": "Suara & Volume (Sound)", "path": "ms-settings:sound", "type": "settings", "category": "Audio", "desc": "Pengaturan speaker dan mikrofon"},
+                {"name": "Baterai & Mode Hemat Daya", "path": "ms-settings:powersleep", "type": "settings", "category": "Daya", "desc": "Status baterai, tidur, dan layar mati"},
+                {"name": "Penyimpanan (Storage Sense)", "path": "ms-settings:storagesense", "type": "settings", "category": "Sistem", "desc": "Pembersihan disk dan file sementara"},
+                {"name": "Personalisasi & Tema", "path": "ms-settings:personalization", "type": "settings", "category": "Personalisasi", "desc": "Ganti wallpaper, warna aksen, tema"},
+                {"name": "Mode Gelap / Terang (Colors)", "path": "ms-settings:personalization-colors", "type": "settings", "category": "Personalisasi", "desc": "Pilih mode warna gelap atau terang"},
+                {"name": "Aplikasi Terinstal (Installed Apps)", "path": "ms-settings:appsfeatures", "type": "settings", "category": "Aplikasi", "desc": "Hapus atau kelola aplikasi Windows"},
+                {"name": "Windows Update", "path": "ms-settings:windowsupdate", "type": "settings", "category": "Pembaruan", "desc": "Periksa dan instal pembaruan keamanan"},
+                {"name": "Keamanan Windows (Defender)", "path": "windowsdefender:", "type": "settings", "category": "Keamanan", "desc": "Perlindungan virus dan firewall"},
+                {"name": "Activity Monitor / Task Manager", "path": "taskmgr.exe", "type": "cmd", "category": "Alat Sistem", "desc": "Pantau CPU, RAM, disk, dan proses berjalan"},
+                {"name": "Terminal / PowerShell", "path": "powershell.exe", "type": "cmd", "category": "Terminal", "desc": "Konsol baris perintah PowerShell"},
+                {"name": "Command Prompt (CMD)", "path": "cmd.exe", "type": "cmd", "category": "Terminal", "desc": "Windows Command Processor klasik"},
+                {"name": "Control Panel", "path": "control.exe", "type": "cmd", "category": "Panel Kontrol", "desc": "Panel kontrol klasik Windows"},
+                {"name": "Registry Editor (Regedit)", "path": "regedit.exe", "type": "cmd", "category": "Alat Admin", "desc": "Konfigurasi registry sistem Windows"},
+                {"name": "Device Manager", "path": "devmgmt.msc", "type": "cmd", "category": "Hardware", "desc": "Kelola driver dan perangkat keras PC"},
+                {"name": "Disk Management", "path": "diskmgmt.msc", "type": "cmd", "category": "Penyimpanan", "desc": "Kelola partisi SSD/HDD"},
+                {"name": "Services (Layanan Windows)", "path": "services.msc", "type": "cmd", "category": "Alat Admin", "desc": "Kelola layanan latar belakang Windows"},
+                {"name": "Kalkulator (Calculator)", "path": "calc.exe", "type": "cmd", "category": "Utilitas", "desc": "Kalkulator standar & ilmiah"},
+                {"name": "Notepad", "path": "notepad.exe", "type": "cmd", "category": "Utilitas", "desc": "Editor teks cepat"},
+                {"name": "Snipping Tool (Tangkapan Layar)", "path": "ms-screenclip:", "type": "cmd", "category": "Utilitas", "desc": "Ambil screenshot layar"},
+                {"name": "Paint", "path": "mspaint.exe", "type": "cmd", "category": "Utilitas", "desc": "Edit gambar sederhana"},
+                {"name": "Disk Cleanup (Pembersih Disk)", "path": "cleanmgr.exe", "type": "cmd", "category": "Pemeliharaan", "desc": "Hapus file sampah sistem"},
+                {"name": "Finder / File Explorer", "path": "explorer.exe", "type": "cmd", "category": "Folder", "desc": "Jelajahi file dan folder Anda"},
+                {"name": "Folder Unduhan (Downloads)", "path": "shell:Downloads", "type": "shell", "category": "Folder", "desc": "Buka folder unduhan browser"},
+                {"name": "Folder Dokumen (Documents)", "path": "shell:Personal", "type": "shell", "category": "Folder", "desc": "Buka folder dokumen pribadi"},
+                {"name": "Folder Gambar (Pictures)", "path": "shell:My Pictures", "type": "shell", "category": "Folder", "desc": "Buka koleksi foto dan gambar"},
+                {"name": "Tempat Sampah (Trash / Recycle Bin)", "path": "shell:RecycleBinFolder", "type": "shell", "category": "Folder", "desc": "Lihat atau kosongkan file terhapus"},
+                {"name": "Kunci Komputer (Lock PC)", "path": "cmd_lock", "type": "action", "category": "Daya & Akun", "desc": "Kunci layar seketika (Win + L)"},
+                {"name": "Tidur (Sleep)", "path": "cmd_sleep", "type": "action", "category": "Daya", "desc": "Hemat baterai tanpa menutup aplikasi"},
+                {"name": "Muat Ulang (Restart PC)", "path": "cmd_restart", "type": "action", "category": "Daya", "desc": "Nyalakan ulang komputer"},
+                {"name": "Matikan Laptop (Shut Down)", "path": "cmd_shutdown", "type": "action", "category": "Daya", "desc": "Matikan daya komputer secara aman"},
+            ]
+        if lang == "ja":
+            return [
+                {"name": "Windows 設定 (Settings)", "path": "ms-settings:", "type": "settings", "category": "システム設定", "desc": "Windows メイン設定画面を開く"},
+                {"name": "Wi-Fi & ネットワーク", "path": "ms-settings:network-wifi", "type": "settings", "category": "ネットワーク", "desc": "Wi-Fi 接続とアダプターの管理"},
+                {"name": "Bluetooth とデバイス", "path": "ms-settings:bluetooth", "type": "settings", "category": "デバイス", "desc": "ヘッドホン・マウス・プリンター接続"},
+                {"name": "ディスプレイ設定 (Display)", "path": "ms-settings:display", "type": "settings", "category": "ディスプレイ", "desc": "解像度・リフレッシュレート・明るさ"},
+                {"name": "サウンド設定 (Sound)", "path": "ms-settings:sound", "type": "settings", "category": "オーディオ", "desc": "スピーカーとマイクの設定"},
+                {"name": "バッテリーと省電力", "path": "ms-settings:powersleep", "type": "settings", "category": "電源", "desc": "バッテリー残量とスリープ設定"},
+                {"name": "ストレージ設定", "path": "ms-settings:storagesense", "type": "settings", "category": "システム", "desc": "ディスクと一時ファイルの整理"},
+                {"name": "個人用設定・テーマ", "path": "ms-settings:personalization", "type": "settings", "category": "個人用設定", "desc": "壁紙・アクセントカラー・テーマ変更"},
+                {"name": "ダーク / ライトモード", "path": "ms-settings:personalization-colors", "type": "settings", "category": "個人用設定", "desc": "配色テーマを切り替え"},
+                {"name": "インストール済みアプリ", "path": "ms-settings:appsfeatures", "type": "settings", "category": "アプリ", "desc": "アプリの管理とアンインストール"},
+                {"name": "Windows Update", "path": "ms-settings:windowsupdate", "type": "settings", "category": "更新", "desc": "セキュリティ更新を確認"},
+                {"name": "Windows セキュリティ", "path": "windowsdefender:", "type": "settings", "category": "セキュリティ", "desc": "ウイルスとファイアウォール保護"},
+                {"name": "タスクマネージャー", "path": "taskmgr.exe", "type": "cmd", "category": "システムツール", "desc": "CPU・RAM・実行中プロセスを確認"},
+                {"name": "Terminal / PowerShell", "path": "powershell.exe", "type": "cmd", "category": "端末", "desc": "PowerShell コマンドコンソール"},
+                {"name": "Command Prompt (CMD)", "path": "cmd.exe", "type": "cmd", "category": "端末", "desc": "Windows コマンドプロンプト"},
+                {"name": "コントロール パネル", "path": "control.exe", "type": "cmd", "category": "管理", "desc": "クラシック Windows コントロールパネル"},
+                {"name": "レジストリ エディター (Regedit)", "path": "regedit.exe", "type": "cmd", "category": "管理ツール", "desc": "Windows レジストリ設定"},
+                {"name": "デバイスマネージャー", "path": "devmgmt.msc", "type": "cmd", "category": "ハードウェア", "desc": "ドライバーとハードウェア管理"},
+                {"name": "ディスクの管理", "path": "diskmgmt.msc", "type": "cmd", "category": "ストレージ", "desc": "SSD/HDD パーティション管理"},
+                {"name": "サービス管理", "path": "services.msc", "type": "cmd", "category": "管理ツール", "desc": "バックグラウンドサービスの管理"},
+                {"name": "電卓 (Calculator)", "path": "calc.exe", "type": "cmd", "category": "ユーティリティ", "desc": "関数・標準電卓を開く"},
+                {"name": "メモ帳 (Notepad)", "path": "notepad.exe", "type": "cmd", "category": "ユーティリティ", "desc": "軽量テキストエディター"},
+                {"name": "Snipping Tool (画面キャプチャ)", "path": "ms-screenclip:", "type": "cmd", "category": "ユーティリティ", "desc": "画面をスクリーンショット"},
+                {"name": "ペイント (Paint)", "path": "mspaint.exe", "type": "cmd", "category": "ユーティリティ", "desc": "簡易画像編集"},
+                {"name": "ディスク クリーンアップ", "path": "cleanmgr.exe", "type": "cmd", "category": "メンテナンス", "desc": "不要なシステムファイルを削除"},
+                {"name": "エクスプローラー", "path": "explorer.exe", "type": "cmd", "category": "フォルダ", "desc": "ファイルとフォルダを参照"},
+                {"name": "ダウンロード フォルダ", "path": "shell:Downloads", "type": "shell", "category": "フォルダ", "desc": "ブラウザのダウンロード先を開く"},
+                {"name": "ドキュメント フォルダ", "path": "shell:Personal", "type": "shell", "category": "フォルダ", "desc": "個人ドキュメントを開く"},
+                {"name": "ピクチャ フォルダ", "path": "shell:My Pictures", "type": "shell", "category": "フォルダ", "desc": "写真と画像フォルダを開く"},
+                {"name": "ゴミ箱 (Trash / Recycle Bin)", "path": "shell:RecycleBinFolder", "type": "shell", "category": "フォルダ", "desc": "削除済みファイルを確認"},
+                {"name": "画面をロック (Lock PC)", "path": "cmd_lock", "type": "action", "category": "電源・アカウント", "desc": "すぐにロック画面へ (Win + L)"},
+                {"name": "スリープ (Sleep)", "path": "cmd_sleep", "type": "action", "category": "電源", "desc": "アプリを保ったまま省電力スリープ"},
+                {"name": "再起動 (Restart PC)", "path": "cmd_restart", "type": "action", "category": "電源", "desc": "コンピューターを再起動"},
+                {"name": "シャットダウン (Shut Down)", "path": "cmd_shutdown", "type": "action", "category": "電源", "desc": "コンピューターの電源を安全に切る"},
+            ]
         return [
-            {"name": "Pengaturan Windows (Settings)", "path": "ms-settings:", "type": "settings", "category": "Pengaturan Sistem", "desc": "Pusat pengaturan utama Windows"},
-            {"name": "Wi-Fi & Jaringan Internet", "path": "ms-settings:network-wifi", "type": "settings", "category": "Jaringan", "desc": "Kelola koneksi Wi-Fi dan adapter"},
-            {"name": "Bluetooth & Perangkat", "path": "ms-settings:bluetooth", "type": "settings", "category": "Perangkat", "desc": "Hubungkan headphone, mouse, dan printer"},
-            {"name": "Tampilan & Layar (Display)", "path": "ms-settings:display", "type": "settings", "category": "Tampilan", "desc": "Resolusi layar, refresh rate, kecerahan"},
-            {"name": "Suara & Volume (Sound)", "path": "ms-settings:sound", "type": "settings", "category": "Audio", "desc": "Pengaturan speaker dan mikrofon"},
-            {"name": "Baterai & Mode Hemat Daya", "path": "ms-settings:powersleep", "type": "settings", "category": "Daya", "desc": "Status baterai, tidur, dan layar mati"},
-            {"name": "Penyimpanan (Storage Sense)", "path": "ms-settings:storagesense", "type": "settings", "category": "Sistem", "desc": "Pembersihan disk dan file sementara"},
-            {"name": "Personalisasi & Tema", "path": "ms-settings:personalization", "type": "settings", "category": "Personalisasi", "desc": "Ganti wallpaper, warna aksen, tema"},
-            {"name": "Mode Gelap / Terang (Colors)", "path": "ms-settings:personalization-colors", "type": "settings", "category": "Personalisasi", "desc": "Pilih mode warna gelap atau terang"},
-            {"name": "Aplikasi Terinstal (Installed Apps)", "path": "ms-settings:appsfeatures", "type": "settings", "category": "Aplikasi", "desc": "Hapus atau kelola aplikasi Windows"},
-            {"name": "Windows Update", "path": "ms-settings:windowsupdate", "type": "settings", "category": "Pembaruan", "desc": "Periksa dan instal pembaruan keamanan"},
-            {"name": "Keamanan Windows (Defender)", "path": "windowsdefender:", "type": "settings", "category": "Keamanan", "desc": "Perlindungan virus dan firewall"},
-            {"name": "Activity Monitor / Task Manager", "path": "taskmgr.exe", "type": "cmd", "category": "Alat Sistem", "desc": "Pantau CPU, RAM, disk, dan proses berjalan"},
-            {"name": "Terminal / PowerShell", "path": "powershell.exe", "type": "cmd", "category": "Terminal", "desc": "Konsol baris perintah PowerShell"},
-            {"name": "Command Prompt (CMD)", "path": "cmd.exe", "type": "cmd", "category": "Terminal", "desc": "Windows Command Processor klasik"},
-            {"name": "Control Panel", "path": "control.exe", "type": "cmd", "category": "Panel Kontrol", "desc": "Panel kontrol klasik Windows"},
-            {"name": "Registry Editor (Regedit)", "path": "regedit.exe", "type": "cmd", "category": "Alat Admin", "desc": "Konfigurasi registry sistem Windows"},
-            {"name": "Device Manager", "path": "devmgmt.msc", "type": "cmd", "category": "Hardware", "desc": "Kelola driver dan perangkat keras PC"},
-            {"name": "Disk Management", "path": "diskmgmt.msc", "type": "cmd", "category": "Penyimpanan", "desc": "Kelola partisi SSD/HDD"},
-            {"name": "Services (Layanan Windows)", "path": "services.msc", "type": "cmd", "category": "Alat Admin", "desc": "Kelola layanan latar belakang Windows"},
-            {"name": "Kalkulator (Calculator)", "path": "calc.exe", "type": "cmd", "category": "Utilitas", "desc": "Kalkulator standar & ilmiah"},
-            {"name": "Notepad", "path": "notepad.exe", "type": "cmd", "category": "Utilitas", "desc": "Editor teks cepat"},
-            {"name": "Snipping Tool (Tangkapan Layar)", "path": "ms-screenclip:", "type": "cmd", "category": "Utilitas", "desc": "Ambil screenshot layar"},
-            {"name": "Paint", "path": "mspaint.exe", "type": "cmd", "category": "Utilitas", "desc": "Edit gambar sederhana"},
-            {"name": "Disk Cleanup (Pembersih Disk)", "path": "cleanmgr.exe", "type": "cmd", "category": "Pemeliharaan", "desc": "Hapus file sampah sistem"},
-            {"name": "Finder / File Explorer", "path": "explorer.exe", "type": "cmd", "category": "Folder", "desc": "Jelajahi file dan folder Anda"},
-            {"name": "Folder Unduhan (Downloads)", "path": "shell:Downloads", "type": "shell", "category": "Folder", "desc": "Buka folder unduhan browser"},
-            {"name": "Folder Dokumen (Documents)", "path": "shell:Personal", "type": "shell", "category": "Folder", "desc": "Buka folder dokumen pribadi"},
-            {"name": "Folder Gambar (Pictures)", "path": "shell:My Pictures", "type": "shell", "category": "Folder", "desc": "Buka koleksi foto dan gambar"},
-            {"name": "Tempat Sampah (Trash / Recycle Bin)", "path": "shell:RecycleBinFolder", "type": "shell", "category": "Folder", "desc": "Lihat atau kosongkan file terhapus"},
-            {"name": "Kunci Komputer (Lock PC)", "path": "cmd_lock", "type": "action", "category": "Daya & Akun", "desc": "Kunci layar seketika (Win + L)"},
-            {"name": "Tidur (Sleep)", "path": "cmd_sleep", "type": "action", "category": "Daya", "desc": "Hemat baterai tanpa menutup aplikasi"},
-            {"name": "Muat Ulang (Restart PC)", "path": "cmd_restart", "type": "action", "category": "Daya", "desc": "Nyalakan ulang komputer"},
-            {"name": "Matikan Laptop (Shut Down)", "path": "cmd_shutdown", "type": "action", "category": "Daya", "desc": "Matikan daya komputer secara aman"},
+            {"name": "Windows Settings", "path": "ms-settings:", "type": "settings", "category": "System Settings", "desc": "Main Windows configuration center"},
+            {"name": "Wi-Fi & Network", "path": "ms-settings:network-wifi", "type": "settings", "category": "Network", "desc": "Manage Wi-Fi connections and adapters"},
+            {"name": "Bluetooth & Devices", "path": "ms-settings:bluetooth", "type": "settings", "category": "Devices", "desc": "Connect headphones, mice, and printers"},
+            {"name": "Display & Screen", "path": "ms-settings:display", "type": "settings", "category": "Display", "desc": "Resolution, refresh rate, and brightness"},
+            {"name": "Sound & Volume", "path": "ms-settings:sound", "type": "settings", "category": "Audio", "desc": "Speaker and microphone settings"},
+            {"name": "Battery & Power Saver", "path": "ms-settings:powersleep", "type": "settings", "category": "Power", "desc": "Battery health, sleep, and screen timeouts"},
+            {"name": "Storage Sense", "path": "ms-settings:storagesense", "type": "settings", "category": "System", "desc": "Disk cleanup and temporary files"},
+            {"name": "Personalization & Themes", "path": "ms-settings:personalization", "type": "settings", "category": "Personalization", "desc": "Wallpaper, accent colors, and themes"},
+            {"name": "Dark / Light Mode (Colors)", "path": "ms-settings:personalization-colors", "type": "settings", "category": "Personalization", "desc": "Switch between dark and light color modes"},
+            {"name": "Installed Apps", "path": "ms-settings:appsfeatures", "type": "settings", "category": "Apps", "desc": "Manage or uninstall Windows apps"},
+            {"name": "Windows Update", "path": "ms-settings:windowsupdate", "type": "settings", "category": "Updates", "desc": "Check and install security updates"},
+            {"name": "Windows Security (Defender)", "path": "windowsdefender:", "type": "settings", "category": "Security", "desc": "Virus & firewall protection"},
+            {"name": "Activity Monitor / Task Manager", "path": "taskmgr.exe", "type": "cmd", "category": "System Tools", "desc": "Monitor CPU, RAM, disk, and running processes"},
+            {"name": "Terminal / PowerShell", "path": "powershell.exe", "type": "cmd", "category": "Terminal", "desc": "PowerShell command console"},
+            {"name": "Command Prompt (CMD)", "path": "cmd.exe", "type": "cmd", "category": "Terminal", "desc": "Classic Windows command processor"},
+            {"name": "Control Panel", "path": "control.exe", "type": "cmd", "category": "Control Panel", "desc": "Classic Windows control panel"},
+            {"name": "Registry Editor (Regedit)", "path": "regedit.exe", "type": "cmd", "category": "Admin Tools", "desc": "Edit Windows system registry"},
+            {"name": "Device Manager", "path": "devmgmt.msc", "type": "cmd", "category": "Hardware", "desc": "Manage drivers and hardware devices"},
+            {"name": "Disk Management", "path": "diskmgmt.msc", "type": "cmd", "category": "Storage", "desc": "Manage SSD and HDD partitions"},
+            {"name": "Services", "path": "services.msc", "type": "cmd", "category": "Admin Tools", "desc": "Manage Windows background services"},
+            {"name": "Calculator", "path": "calc.exe", "type": "cmd", "category": "Utilities", "desc": "Standard and scientific calculator"},
+            {"name": "Notepad", "path": "notepad.exe", "type": "cmd", "category": "Utilities", "desc": "Lightweight text editor"},
+            {"name": "Snipping Tool (Screenshot)", "path": "ms-screenclip:", "type": "cmd", "category": "Utilities", "desc": "Capture a region of your screen"},
+            {"name": "Paint", "path": "mspaint.exe", "type": "cmd", "category": "Utilities", "desc": "Simple image editor"},
+            {"name": "Disk Cleanup", "path": "cleanmgr.exe", "type": "cmd", "category": "Maintenance", "desc": "Clean up system junk files"},
+            {"name": "Finder / File Explorer", "path": "explorer.exe", "type": "cmd", "category": "Folders", "desc": "Browse your files and folders"},
+            {"name": "Downloads Folder", "path": "shell:Downloads", "type": "shell", "category": "Folders", "desc": "Open your browser downloads folder"},
+            {"name": "Documents Folder", "path": "shell:Personal", "type": "shell", "category": "Folders", "desc": "Open your personal documents folder"},
+            {"name": "Pictures Folder", "path": "shell:My Pictures", "type": "shell", "category": "Folders", "desc": "Open your photos & pictures folder"},
+            {"name": "Trash / Recycle Bin", "path": "shell:RecycleBinFolder", "type": "shell", "category": "Folders", "desc": "Inspect or empty deleted files"},
+            {"name": "Lock PC", "path": "cmd_lock", "type": "action", "category": "Power & Account", "desc": "Lock screen immediately (Win + L)"},
+            {"name": "Sleep", "path": "cmd_sleep", "type": "action", "category": "Power", "desc": "Save power without closing open apps"},
+            {"name": "Restart PC", "path": "cmd_restart", "type": "action", "category": "Power", "desc": "Reboot your computer"},
+            {"name": "Shut Down PC", "path": "cmd_shutdown", "type": "action", "category": "Power", "desc": "Power off your computer safely"},
         ]
 
     def ensure_indexed_async(self):
@@ -2206,12 +2282,16 @@ class SharedAppCatalog:
                 pass
 
         with self._lock:
-            self._items = builtins + discovered
+            self._discovered_items = discovered
 
     def get_items(self) -> list[dict]:
+        from core.i18n import tr
         self.ensure_indexed_async()
+        builtins = self.get_builtin_commands()
+        app_cat = tr("spot_app")
         with self._lock:
-            return list(self._items)
+            disc = [{**it, "category": app_cat} for it in self._discovered_items]
+        return builtins + disc
 
 
 APP_CATALOG = SharedAppCatalog()
