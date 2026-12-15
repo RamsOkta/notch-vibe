@@ -318,8 +318,9 @@ class MediaWorker(QObject):
 
     def _fetch_lyrics_and_art(self, clean_title: str, clean_artist: str, raw_title: str, duration: float):
         try:
+            from core.i18n import tr
             if self.running:
-                self.lyrics_updated.emit([], f"Mencari lirik: {clean_title}...")
+                self.lyrics_updated.emit([], tr("lyrics_searching", title=clean_title))
             parsed, sync_type, lrc_dur = fetch_lyrics_from_lrclib(clean_title, clean_artist, raw_title, duration)
             if not self.running:
                 return
@@ -329,7 +330,7 @@ class MediaWorker(QObject):
                     self.track_duration = lrc_dur
                 self.lyrics_updated.emit(parsed, sync_type)
             else:
-                self.lyrics_updated.emit([], f"Lirik '{clean_title}' belum tersedia")
+                self.lyrics_updated.emit([], tr("lyrics_unavailable_track", title=clean_title))
 
             art_key = f"{clean_artist.lower()}|{clean_title.lower()}"
             if art_key != self.current_art_key:

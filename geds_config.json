@@ -1,6 +1,6 @@
 {
   "theme": "oled_black",
-  "language": "auto",
+  "language": "en",
   "performance_mode": "ultra",
   "monitor_index": 0,
   "dock": {

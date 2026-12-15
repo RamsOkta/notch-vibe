@@ -69,7 +69,7 @@ from core.system_api import (
 from ui.search_window import LivingSearch
 from ui.control_center import ControlCenterPopup
 from ui.stack_popup import DownloadsStackPopup
-from core.i18n import set_app_language
+from core.i18n import set_app_language, tr
 
 if IS_WINDOWS:
     user32 = ctypes.windll.user32
@@ -548,19 +548,23 @@ class LivingDock(QWidget):
         if self.show_downloads_stack:
             items.append({
                 "id": "sys_downloads",
-                "name": "Unduhan (Downloads)",
+                "name": tr("dock_downloads"),
                 "type": "system_action",
                 "action": "downloads_stack",
                 "scale": 1.0, "target_scale": 1.0, "bounce_y": 0.0,
             })
         items.append({
             "id": "sys_control_center",
-            "name": "Control Center",
+            "name": tr("cc_title"),
             "type": "system_action",
             "action": "control_center",
             "scale": 1.0, "target_scale": 1.0, "bounce_y": 0.0,
         })
-        trash_label = f"Tempat Sampah ({self._trash_count} item)" if self._trash_count > 0 else "Tempat Sampah (Kosong)"
+        trash_label = (
+            tr("dock_trash_items", n=self._trash_count)
+            if self._trash_count > 0
+            else tr("dock_trash_empty")
+        )
         items.append({
             "id": "sys_trash",
             "name": trash_label,
@@ -1305,99 +1309,99 @@ class LivingDock(QWidget):
                 menu.addSeparator()
 
             if action == "recycle_bin":
-                open_bin = QAction("Buka Tempat Sampah", self)
+                open_bin = QAction(tr("dock_menu_open_bin"), self)
                 open_bin.triggered.connect(lambda: os.startfile("shell:RecycleBinFolder"))
                 menu.addAction(open_bin)
 
-                empty_bin = QAction(f"Kosongkan Tempat Sampah ({self._trash_count} item)...", self)
+                empty_bin = QAction(tr("dock_menu_empty_bin", n=self._trash_count), self)
                 empty_bin.setEnabled(self._trash_count > 0)
                 empty_bin.triggered.connect(self._on_empty_trash)
                 menu.addAction(empty_bin)
             elif action == "control_center":
-                cc_act = QAction("Buka macOS Control Center", self)
+                cc_act = QAction(tr("dock_menu_open_cc"), self)
                 cc_act.triggered.connect(lambda: self._trigger_item_action(target, item_idx))
                 menu.addAction(cc_act)
-                qs_act = QAction("Quick Settings Windows (Win + A)", self)
+                qs_act = QAction(tr("dock_menu_win_qs"), self)
                 qs_act.triggered.connect(self._action_open_native_quick_settings)
                 menu.addAction(qs_act)
-                nt_act = QAction("Pusat Notifikasi Windows (Win + N)", self)
+                nt_act = QAction(tr("dock_menu_win_notif"), self)
                 nt_act.triggered.connect(self._action_open_notifications)
                 menu.addAction(nt_act)
-                dt_act = QAction("Tampilkan Desktop (Win + D)", self)
+                dt_act = QAction(tr("dock_menu_desktop"), self)
                 dt_act.triggered.connect(self._action_toggle_desktop)
                 menu.addAction(dt_act)
             elif action == "spotlight":
-                sp_act = QAction("Buka Geds Spotlight (Alt + Space)", self)
+                sp_act = QAction(tr("dock_menu_spotlight"), self)
                 sp_act.triggered.connect(self._action_open_spotlight)
                 menu.addAction(sp_act)
-                st_act = QAction("Buka Start Menu Bawaan Windows", self)
+                st_act = QAction(tr("dock_menu_start"), self)
                 st_act.triggered.connect(lambda: self._send_win_combo(0))
                 menu.addAction(st_act)
-                wx_act = QAction("Menu Power User Windows (Win + X)", self)
+                wx_act = QAction(tr("dock_menu_poweruser"), self)
                 wx_act.triggered.connect(lambda: self._send_win_combo(0x58))
                 menu.addAction(wx_act)
             elif action == "finder":
-                nf_act = QAction("Jendela Finder Baru", self)
+                nf_act = QAction(tr("dock_menu_new_finder"), self)
                 nf_act.triggered.connect(lambda: os.startfile("explorer.exe"))
                 menu.addAction(nf_act)
-                dl_act = QAction("Buka Unduhan (Downloads)", self)
+                dl_act = QAction(tr("dock_menu_open_dl"), self)
                 dl_act.triggered.connect(lambda: os.startfile("shell:Downloads"))
                 menu.addAction(dl_act)
             elif action == "downloads_stack":
-                of_act = QAction("Buka Folder Unduhan di Explorer", self)
+                of_act = QAction(tr("dock_menu_open_dl_exp"), self)
                 of_act.triggered.connect(lambda: os.startfile("shell:Downloads"))
                 menu.addAction(of_act)
             else:
-                new_win = QAction(f"Jendela Baru {name}", self)
+                new_win = QAction(tr("dock_menu_new_win", name=name), self)
                 new_win.triggered.connect(lambda: self._launch_new_instance(target))
                 menu.addAction(new_win)
 
                 t_path = target.get("path")
                 if t_path and os.path.exists(t_path):
-                    loc_act = QAction("Tampilkan di Explorer", self)
+                    loc_act = QAction(tr("dock_menu_show_exp"), self)
                     loc_act.triggered.connect(lambda checked=False, p=t_path: subprocess.Popen(["explorer", "/select,", os.path.normpath(p)]))
                     menu.addAction(loc_act)
 
-                    adm_act = QAction("Jalankan sebagai Administrator", self)
+                    adm_act = QAction(tr("dock_menu_admin"), self)
                     adm_act.triggered.connect(lambda checked=False, p=t_path: self._run_as_admin(p))
                     menu.addAction(adm_act)
 
                 if itype == "running_app":
-                    pin_act = QAction("Sematkan di Dock (Keep in Dock)", self)
+                    pin_act = QAction(tr("dock_menu_pin"), self)
                     pin_act.triggered.connect(lambda: self._pin_running_app(target))
                     menu.addAction(pin_act)
                 elif itype == "app":
-                    unpin_act = QAction("Lepas dari Dock (Remove from Dock)", self)
+                    unpin_act = QAction(tr("dock_menu_unpin"), self)
                     unpin_act.triggered.connect(lambda: self._unpin_app(target))
                     menu.addAction(unpin_act)
 
                 if windows:
-                    quit_app = QAction(f"Tutup {name} (Quit)", self)
+                    quit_app = QAction(tr("dock_menu_quit_app", name=name), self)
                     quit_app.triggered.connect(lambda checked=False, ws=list(windows): [self.win_manager.close_window(w["hwnd"]) for w in ws])
                     menu.addAction(quit_app)
 
             menu.addSeparator()
 
         # Menu Dock & Pengaturan Utama
-        cfg_act = QAction("⚙ Pengaturan Geds N&D...", self)
+        cfg_act = QAction(tr("dock_menu_settings"), self)
         cfg_act.setFont(QFont(UI_FONT, 9, QFont.Weight.Bold))
         cfg_act.triggered.connect(self.settings_requested.emit)
         menu.addAction(cfg_act)
 
-        mag_act = QAction("Efek Magnifikasi macOS", self)
+        mag_act = QAction(tr("dock_menu_mag"), self)
         mag_act.setCheckable(True)
         mag_act.setChecked(self.magnification_enabled)
         mag_act.triggered.connect(self._toggle_quick_magnify)
         menu.addAction(mag_act)
 
-        tb_act = QAction("Sembunyikan Taskbar Bawaan Windows", self)
+        tb_act = QAction(tr("dock_menu_hidetb"), self)
         tb_act.setCheckable(True)
         tb_act.setChecked(self.hide_windows_taskbar)
         tb_act.triggered.connect(self._toggle_quick_taskbar)
         menu.addAction(tb_act)
 
         menu.addSeparator()
-        quit_all = QAction("Keluar dari Geds N&D", self)
+        quit_all = QAction(tr("dock_menu_quit"), self)
         quit_all.triggered.connect(QApplication.instance().quit)
         menu.addAction(quit_all)
 
@@ -1882,7 +1886,7 @@ class LivingDock(QWidget):
             self._draw_speech_tooltip(
                 painter,
                 QRectF(self._drag_current_pos.x() - 20, self._drag_current_pos.y(), 40, 40),
-                "Lepas dari Dock",
+                tr("dock_unpin_drag"),
                 danger=True,
             )
         # 6. Authentic macOS Speech-Bubble Tooltip (dengan segitiga ▼)

@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.config import FONT_FAMILY, UI_FONT
-from core.i18n import tr
+from core.i18n import tr, get_app_language
 from widgets.icon_buttons import MediaIconButton
 
 
@@ -201,11 +201,16 @@ class MacCapsuleSlider(QWidget):
 class MacCalendarWidget(QWidget):
     """Kalender bulanan kompak bergaya macOS Sonoma Widget (highlight merah Apple)."""
 
-    MONTH_NAMES_ID = [
-        "", "Januari", "Februari", "Maret", "April", "Mei", "Juni",
-        "Juli", "Agustus", "September", "Oktober", "November", "Desember"
-    ]
-    WEEKDAYS = ("Sn", "Sl", "Rb", "Km", "Jm", "Sb", "Mg")
+    MONTH_NAMES_BY_LANG = {
+        "id": ["", "Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"],
+        "en": ["", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+        "ja": ["", "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
+    }
+    WEEKDAYS_BY_LANG = {
+        "id": ("Sn", "Sl", "Rb", "Km", "Jm", "Sb", "Mg"),
+        "en": ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"),
+        "ja": ("月", "火", "水", "木", "金", "土", "日"),
+    }
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -258,12 +263,16 @@ class MacCalendarWidget(QWidget):
         h = float(self.height())
         today = date.today()
 
+        lang = get_app_language()
+        months = self.MONTH_NAMES_BY_LANG.get(lang, self.MONTH_NAMES_BY_LANG["en"])
+        weekdays = self.WEEKDAYS_BY_LANG.get(lang, self.WEEKDAYS_BY_LANG["en"])
+
         # Header Bulan & Tahun (kiri) + Navigasi < > (kanan)
         header_h = 22.0
         self._today_rect = QRectF(2, 0, w - 44, header_h)
         painter.setFont(QFont(UI_FONT, 9, QFont.Weight.Bold))
         painter.setPen(QColor(255, 255, 255, 240))
-        month_title = f"{self.MONTH_NAMES_ID[self.view_month]} {self.view_year}"
+        month_title = f"{self.view_year}年 {months[self.view_month]}" if lang == "ja" else f"{months[self.view_month]} {self.view_year}"
         painter.drawText(self._today_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, month_title)
 
         self._prev_rect = QRectF(w - 38, 1, 18, 18)
@@ -283,7 +292,7 @@ class MacCalendarWidget(QWidget):
         col_w = w / 7.0
         day_y = header_h + 2.0
         painter.setFont(QFont(UI_FONT, 7, QFont.Weight.Bold))
-        for i, wd in enumerate(self.WEEKDAYS):
+        for i, wd in enumerate(weekdays):
             painter.setPen(QColor(255, 95, 86, 210) if i == 6 else QColor(255, 255, 255, 105))
             painter.drawText(QRectF(i * col_w, day_y, col_w, 14), Qt.AlignmentFlag.AlignCenter, wd)
 
@@ -357,7 +366,7 @@ class _ShelfFileChip(QFrame):
         top_bar.addWidget(badge)
         top_bar.addStretch()
         btn_del = MediaIconButton("close_x", size=14, parent=self)
-        btn_del.setToolTip("Hapus dari Shelf")
+        btn_del.setToolTip(tr("shelf_remove_tip"))
         btn_del.clicked.connect(lambda: self.remove_requested.emit(self.file_path))
         top_bar.addWidget(btn_del)
         layout.addLayout(top_bar)
@@ -376,7 +385,7 @@ class _ShelfFileChip(QFrame):
         base = os.path.basename(file_path)
         short = base if len(base) <= 13 else base[:10] + "..."
         name_lbl = QLabel(short)
-        name_lbl.setToolTip(f"{file_path}\nKlik kanan untuk Konversi / Zip / Pin Float")
+        name_lbl.setToolTip(tr("shelf_chip_tip", path=file_path))
         name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         name_lbl.setFont(QFont(UI_FONT, 7, QFont.Weight.Medium))
         name_lbl.setStyleSheet(f"color: rgba(255, 255, 255, 0.88); font-family: {FONT_FAMILY}; background: transparent; border: none;")
@@ -390,33 +399,33 @@ class _ShelfFileChip(QFrame):
             QMenu::item {{ padding: 5px 14px; border-radius: 6px; }}
             QMenu::item:selected {{ background-color: #0A84FF; }}
         """)
-        act_open = QAction("Buka File", self)
+        act_open = QAction(tr("shelf_open_file"), self)
         act_open.triggered.connect(lambda: os.startfile(self.file_path))
         menu.addAction(act_open)
 
         if ext in self.IMAGE_EXTS:
-            act_pin = QAction("📌 Pin Melayang di Atas Layar", self)
+            act_pin = QAction(tr("shelf_pin_float"), self)
             act_pin.triggered.connect(lambda: self.pin_image_requested.emit(self.file_path))
             menu.addAction(act_pin)
 
-            conv_menu = menu.addMenu("🖼 Konversi Gambar Offline ke...")
+            conv_menu = menu.addMenu(tr("shelf_convert_menu"))
             conv_menu.setStyleSheet(menu.styleSheet())
             for fmt in ("PNG", "JPG", "WEBP", "BMP", "ICO", "PDF"):
-                act_f = QAction(f"Simpan sebagai .{fmt.lower()}", self)
+                act_f = QAction(tr("shelf_save_as", ext=fmt.lower()), self)
                 act_f.triggered.connect(lambda checked=False, f=fmt: self._convert_image(f))
                 conv_menu.addAction(act_f)
 
         if ext == ".zip":
-            act_unzip = QAction("📦 Ekstrak Arsip (.zip) di Sini", self)
+            act_unzip = QAction(tr("shelf_unzip"), self)
             act_unzip.triggered.connect(self._unzip_file)
             menu.addAction(act_unzip)
         else:
-            act_zip = QAction("🗜 Kompres jadi .zip", self)
+            act_zip = QAction(tr("shelf_zip"), self)
             act_zip.triggered.connect(self._zip_single)
             menu.addAction(act_zip)
 
         menu.addSeparator()
-        act_rem = QAction("Hapus dari Shelf", self)
+        act_rem = QAction(tr("shelf_remove_tip"), self)
         act_rem.triggered.connect(lambda: self.remove_requested.emit(self.file_path))
         menu.addAction(act_rem)
         menu.exec(event.globalPos())
@@ -553,7 +562,7 @@ class AirDropShelfWidget(QWidget):
         self.btn_capture.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.btn_capture.setFixedHeight(20)
         self.btn_capture.setStyleSheet(pill_ss)
-        self.btn_capture.setToolTip("Ambil Screenshot & simpan otomatis ke Shelf")
+        self.btn_capture.setToolTip(tr("shelf_capture_tip"))
         self.btn_capture.clicked.connect(self.capture_requested.emit)
         hdr.addWidget(self.btn_capture)
 
@@ -561,7 +570,7 @@ class AirDropShelfWidget(QWidget):
         self.btn_eyedrop.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.btn_eyedrop.setFixedHeight(20)
         self.btn_eyedrop.setStyleSheet(pill_ss)
-        self.btn_eyedrop.setToolTip("Ambil kode warna Hex piksel mana saja di layar")
+        self.btn_eyedrop.setToolTip(tr("shelf_eyedrop_tip"))
         self.btn_eyedrop.clicked.connect(self.eyedropper_requested.emit)
         hdr.addWidget(self.btn_eyedrop)
 
@@ -629,7 +638,9 @@ class AirDropShelfWidget(QWidget):
 
     def apply_language(self):
         self.btn_capture.setText(tr("btn_capture"))
+        self.btn_capture.setToolTip(tr("shelf_capture_tip"))
         self.btn_eyedrop.setText(tr("btn_eyedrop"))
+        self.btn_eyedrop.setToolTip(tr("shelf_eyedrop_tip"))
         self.btn_zip_all.setText(tr("btn_zip_all"))
         self.btn_clear.setText(tr("btn_clear"))
         self.empty_placeholder.setText(tr("shelf_empty"))
@@ -637,6 +648,7 @@ class AirDropShelfWidget(QWidget):
             self.lbl_title.setText(tr("shelf_header"))
         else:
             self.lbl_title.setText(tr("shelf_count", n=len(self.staged_files)))
+            self._rebuild_chips()
 
     def zip_all_files(self):
         if not self.staged_files:

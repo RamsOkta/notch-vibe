@@ -253,7 +253,7 @@ class SoundMixerWidget(QWidget):
             rl.addWidget(sld, stretch=1)
             rl.addWidget(val_lbl)
 
-            mute_btn = QPushButton("Bisukan" if not s["muted"] else "Muted")
+            mute_btn = QPushButton(tr("btn_muted_app") if s["muted"] else tr("btn_mute_app"))
             mute_btn.setCheckable(True)
             mute_btn.setChecked(s["muted"])
             mute_btn.setFixedWidth(56)
@@ -267,7 +267,7 @@ class SoundMixerWidget(QWidget):
 
     def _toggle_app_mute(self, pid: int, muted: bool, btn: QPushButton):
         self.mixer_ctrl.set_app_mute(self.win_manager, pid, muted)
-        btn.setText("Muted" if muted else "Bisukan")
+        btn.setText(tr("btn_muted_app") if muted else tr("btn_mute_app"))
         btn.setStyleSheet(_BTN_ACTIVE if muted else _BTN_GLASS)
 
 
@@ -348,18 +348,18 @@ class ClipAndSnippetWidget(QWidget):
         add_row = QHBoxLayout()
         add_row.setSpacing(4)
         self.sn_title_in = QLineEdit()
-        self.sn_title_in.setPlaceholderText("Judul snippet...")
+        self.sn_title_in.setPlaceholderText(tr("ph_sn_title"))
         self.sn_title_in.setFixedWidth(120)
         self.sn_title_in.setStyleSheet(_INPUT_GLASS)
         self.sn_text_in = QLineEdit()
-        self.sn_text_in.setPlaceholderText("Isi teks / kode / template balasan...")
+        self.sn_text_in.setPlaceholderText(tr("ph_sn_text"))
         self.sn_text_in.setStyleSheet(_INPUT_GLASS)
-        btn_add_sn = QPushButton("+ Simpan")
-        btn_add_sn.setStyleSheet(_BTN_ACTIVE)
-        btn_add_sn.clicked.connect(self._add_snippet)
+        self.btn_add_sn = QPushButton(tr("btn_save_short"))
+        self.btn_add_sn.setStyleSheet(_BTN_ACTIVE)
+        self.btn_add_sn.clicked.connect(self._add_snippet)
         add_row.addWidget(self.sn_title_in)
         add_row.addWidget(self.sn_text_in, stretch=1)
-        add_row.addWidget(btn_add_sn)
+        add_row.addWidget(self.btn_add_sn)
         sn_lay.addLayout(add_row)
 
         self.sn_list = QListWidget()
@@ -375,7 +375,7 @@ class ClipAndSnippetWidget(QWidget):
         q_row = QHBoxLayout()
         q_row.setSpacing(6)
         self.tr_query = QLineEdit()
-        self.tr_query.setPlaceholderText("Ketik atau tempel teks / URL / kata untuk diterjemahkan atau dicari...")
+        self.tr_query.setPlaceholderText(tr("ph_tr_query"))
         self.tr_query.setStyleSheet(_INPUT_GLASS)
         self.tr_engine = QComboBox()
         for ename, _ in SEARCH_ENGINES:
@@ -384,19 +384,19 @@ class ClipAndSnippetWidget(QWidget):
             QComboBox {{ background: rgba(255,255,255,0.09); border: 1px solid rgba(255,255,255,0.14); border-radius: 7px; color: #FFFFFF; padding: 3px 8px; font-family: {FONT_FAMILY}; font-size: 10px; }}
             QComboBox QAbstractItemView {{ background: #141720; color: #FFFFFF; selection-background-color: #0A84FF; }}
         """)
-        btn_go = QPushButton("Kirim →")
-        btn_go.setStyleSheet(_BTN_ACTIVE)
-        btn_go.clicked.connect(self._run_web_query)
+        self.btn_go = QPushButton(tr("btn_send"))
+        self.btn_go.setStyleSheet(_BTN_ACTIVE)
+        self.btn_go.clicked.connect(self._run_web_query)
         self.tr_query.returnPressed.connect(self._run_web_query)
         q_row.addWidget(self.tr_query, stretch=1)
         q_row.addWidget(self.tr_engine)
-        q_row.addWidget(btn_go)
+        q_row.addWidget(self.btn_go)
         tr_lay.addLayout(q_row)
 
-        hint_lbl = QLabel("Tip: Pilih mesin Google, Translate ID/EN, YouTube, GitHub, ChatGPT, Perplexity, StackOverflow, atau DuckDuckGo.")
-        hint_lbl.setWordWrap(True)
-        hint_lbl.setStyleSheet(f"color: rgba(255,255,255,0.52); font-size: 10px; font-family: {FONT_FAMILY};")
-        tr_lay.addWidget(hint_lbl)
+        self.tr_hint_lbl = QLabel(tr("tr_hint"))
+        self.tr_hint_lbl.setWordWrap(True)
+        self.tr_hint_lbl.setStyleSheet(f"color: rgba(255,255,255,0.52); font-size: 10px; font-family: {FONT_FAMILY};")
+        tr_lay.addWidget(self.tr_hint_lbl)
         tr_lay.addStretch()
         self.stack.addWidget(tr_page)
 
@@ -410,7 +410,14 @@ class ClipAndSnippetWidget(QWidget):
         self.btn_sub_tr.setText(tr("sub_translate"))
         self.search_box.setPlaceholderText(tr("ph_clip_filter"))
         self.btn_clear_cb.setText(tr("btn_clear_short"))
+        self.sn_title_in.setPlaceholderText(tr("ph_sn_title"))
+        self.sn_text_in.setPlaceholderText(tr("ph_sn_text"))
+        self.btn_add_sn.setText(tr("btn_save_short"))
+        self.tr_query.setPlaceholderText(tr("ph_tr_query"))
+        self.btn_go.setText(tr("btn_send"))
+        self.tr_hint_lbl.setText(tr("tr_hint"))
         self._render_clipboard()
+        self._render_snippets()
 
     def _switch_sub(self, mode: str):
         self._submode = mode
@@ -471,12 +478,12 @@ class ClipAndSnippetWidget(QWidget):
     def _detect_smart_action(txt: str) -> tuple[str, str, str] | None:
         s = txt.strip()
         if s.startswith(("http://", "https://")) and " " not in s:
-            return "Buka URL", "url", s
+            return tr("btn_open_url"), "url", s
         if _HEX_RE.match(s):
             hx = s if s.startswith("#") else f"#{s}"
-            return f"Warna {hx.upper()}", "color", hx.upper()
+            return tr("clip_color", hx=hx.upper()), "color", hx.upper()
         if _EMAIL_RE.match(s):
-            return "Kirim Email", "email", f"mailto:{s}"
+            return tr("btn_send_email"), "email", f"mailto:{s}"
         return None
 
     def _render_clipboard(self):
@@ -518,7 +525,7 @@ class ClipAndSnippetWidget(QWidget):
             col.setSpacing(1)
             lbl = QLabel(preview)
             lbl.setStyleSheet(f"color: #FFFFFF; font-size: 11px; font-weight: 500; background: transparent; font-family: {FONT_FAMILY};")
-            meta = QLabel(f"{entry['ts']}  •  {len(txt)} kar / {words} kata" + ("  •  📌" if entry["pinned"] else ""))
+            meta = QLabel(tr("clip_meta", ts=entry['ts'], chars=len(txt), words=words) + ("  •  📌" if entry["pinned"] else ""))
             meta.setStyleSheet("color: rgba(255,255,255,0.45); font-size: 9px; background: transparent;")
             col.addWidget(lbl)
             col.addWidget(meta)
@@ -531,7 +538,7 @@ class ClipAndSnippetWidget(QWidget):
                 if smart[1] in ("url", "email"):
                     act_b.clicked.connect(lambda checked=False, u=smart[2]: webbrowser.open(u))
                 else:
-                    act_b.clicked.connect(lambda checked=False, hx=smart[2]: self._copy_text(hx, "Warna Disalin"))
+                    act_b.clicked.connect(lambda checked=False, hx=smart[2]: self._copy_text(hx, tr("hud_copied")))
                 rl.addWidget(act_b)
 
             btn_cp = QPushButton(tr("btn_copy"))
@@ -583,10 +590,10 @@ class ClipAndSnippetWidget(QWidget):
             rl.addWidget(t_lbl)
             rl.addWidget(p_lbl, stretch=1)
 
-            b_use = QPushButton("Salin")
+            b_use = QPushButton(tr("btn_copy"))
             b_use.setFixedHeight(20)
             b_use.setStyleSheet(_BTN_GLASS)
-            b_use.clicked.connect(lambda checked=False, t=txt: self._copy_text(t, "Snippet Disalin"))
+            b_use.clicked.connect(lambda checked=False, t=txt: self._copy_text(t, tr("hud_copied")))
             b_del = QPushButton("✕")
             b_del.setFixedSize(22, 20)
             b_del.setStyleSheet(_BTN_GLASS)
@@ -774,7 +781,7 @@ class FocusProductivityWidget(QWidget):
 
         self.r_stack = QStackedWidget()
         self.notes_edit = QTextEdit()
-        self.notes_edit.setPlaceholderText("Tulis catatan cepat atau naskah untuk Teleprompter kamera...")
+        self.notes_edit.setPlaceholderText(tr("ph_notes"))
         self.notes_edit.setPlainText(initial_notes)
         self.notes_edit.setStyleSheet(_INPUT_GLASS)
         self.notes_edit.textChanged.connect(lambda: self.notes_changed.emit(self.notes_edit.toPlainText()))
@@ -786,7 +793,7 @@ class FocusProductivityWidget(QWidget):
         rem_l.setSpacing(4)
         r_in_row = QHBoxLayout()
         self.rem_input = QLineEdit()
-        self.rem_input.setPlaceholderText("+ Tambah pengingat...")
+        self.rem_input.setPlaceholderText(tr("ph_reminder"))
         self.rem_input.setStyleSheet(_INPUT_GLASS)
         self.rem_input.returnPressed.connect(self._add_reminder)
         r_in_row.addWidget(self.rem_input)
@@ -818,6 +825,8 @@ class FocusProductivityWidget(QWidget):
         self.b_tele.setText(tr("btn_tele"))
         self.b_notes_tab.setText(tr("tab_notes"))
         self.b_rem_tab.setText(tr("tab_reminders"))
+        self.notes_edit.setPlaceholderText(tr("ph_notes"))
+        self.rem_input.setPlaceholderText(tr("ph_reminder"))
 
     def _switch_right_tab(self, idx: int):
         self.r_stack.setCurrentIndex(idx)
@@ -839,7 +848,7 @@ class FocusProductivityWidget(QWidget):
         self.tick_timer.stop()
         self.pomo_total_sec = mins * 60.0
         self.pomo_remaining = self.pomo_total_sec
-        self.b_start.setText("Mulai")
+        self.b_start.setText(tr("btn_start"))
         self._refresh_clock_label()
         self.timer_state_changed.emit("")
 
@@ -847,12 +856,12 @@ class FocusProductivityWidget(QWidget):
         if self.running:
             self.running = False
             self.tick_timer.stop()
-            self.b_start.setText("Lanjut")
+            self.b_start.setText(tr("btn_resume"))
         else:
             self.running = True
             self._last_mono = time.monotonic()
             self.tick_timer.start()
-            self.b_start.setText("Jeda")
+            self.b_start.setText(tr("btn_pause"))
             self._refresh_clock_label()
 
     def reset_timer(self):
@@ -860,7 +869,7 @@ class FocusProductivityWidget(QWidget):
         self.tick_timer.stop()
         self.pomo_remaining = self.pomo_total_sec
         self.sw_elapsed = 0.0
-        self.b_start.setText("Mulai")
+        self.b_start.setText(tr("btn_start"))
         self._refresh_clock_label()
         self.timer_state_changed.emit("")
 
@@ -873,7 +882,7 @@ class FocusProductivityWidget(QWidget):
             if self.pomo_remaining <= 0.0:
                 self.running = False
                 self.tick_timer.stop()
-                self.b_start.setText("Mulai")
+                self.b_start.setText(tr("btn_start"))
                 self.timer_state_changed.emit("SELESAI!")
                 self._refresh_clock_label()
                 return
@@ -967,22 +976,22 @@ class NotchTerminalWidget(QWidget):
         root.setSpacing(5)
 
         hdr = QHBoxLayout()
-        btn_b = QPushButton("← Alat")
-        btn_b.setFixedHeight(20)
-        btn_b.setStyleSheet(_BTN_GLASS)
-        btn_b.clicked.connect(self.back_requested.emit)
-        hdr.addWidget(btn_b)
+        self.btn_back = QPushButton(tr("btn_back_tools"))
+        self.btn_back.setFixedHeight(20)
+        self.btn_back.setStyleSheet(_BTN_GLASS)
+        self.btn_back.clicked.connect(self.back_requested.emit)
+        hdr.addWidget(self.btn_back)
 
-        lbl = QLabel("Notch Terminal (PowerShell)")
-        lbl.setStyleSheet(f"color: #34D399; font-size: 10px; font-weight: 700; font-family: {FONT_FAMILY};")
-        hdr.addWidget(lbl)
+        self.lbl_term_title = QLabel(tr("term_title"))
+        self.lbl_term_title.setStyleSheet(f"color: #34D399; font-size: 10px; font-weight: 700; font-family: {FONT_FAMILY};")
+        hdr.addWidget(self.lbl_term_title)
         hdr.addStretch()
 
-        btn_clr = QPushButton("Clear")
-        btn_clr.setFixedHeight(20)
-        btn_clr.setStyleSheet(_BTN_GLASS)
-        btn_clr.clicked.connect(lambda: self.out_box.clear())
-        hdr.addWidget(btn_clr)
+        self.btn_clr = QPushButton(tr("btn_clear"))
+        self.btn_clr.setFixedHeight(20)
+        self.btn_clr.setStyleSheet(_BTN_GLASS)
+        self.btn_clr.clicked.connect(lambda: self.out_box.clear())
+        hdr.addWidget(self.btn_clr)
         root.addLayout(hdr)
 
         self.out_box = QTextEdit()
@@ -992,11 +1001,17 @@ class NotchTerminalWidget(QWidget):
 
         in_row = QHBoxLayout()
         self.cmd_in = QLineEdit()
-        self.cmd_in.setPlaceholderText("Ketik perintah lalu Enter (contoh: dir, ipconfig, git status)...")
+        self.cmd_in.setPlaceholderText(tr("ph_term_cmd"))
         self.cmd_in.setStyleSheet("background: rgba(255,255,255,0.08); color: #FFFFFF; border: 1px solid rgba(255,255,255,0.14); border-radius: 7px; font-family: Consolas, monospace; font-size: 10px; padding: 3px 8px;")
         self.cmd_in.returnPressed.connect(self._send_cmd)
         in_row.addWidget(self.cmd_in)
         root.addLayout(in_row)
+
+    def apply_language(self):
+        self.btn_back.setText(tr("btn_back_tools"))
+        self.lbl_term_title.setText(tr("term_title"))
+        self.btn_clr.setText(tr("btn_clear"))
+        self.cmd_in.setPlaceholderText(tr("ph_term_cmd"))
 
     def ensure_started(self):
         if self.proc.state() == QProcess.ProcessState.NotRunning:
@@ -1049,12 +1064,12 @@ class NotchToolsSubpanel(QWidget):
         self.net_pill.setFixedHeight(22)
         self.net_pill.setStyleSheet(f"background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.11); border-radius: 7px; color: #34D399; font-size: 9px; font-weight: 700; font-family: {FONT_FAMILY}; padding: 0 6px;")
 
-        self.weather_pill = QLabel("Cuaca: ...")
+        self.weather_pill = QLabel(tr("weather_local"))
         self.weather_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.weather_pill.setFixedHeight(22)
         self.weather_pill.setStyleSheet(f"background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.11); border-radius: 7px; color: #FBBF24; font-size: 9px; font-weight: 700; font-family: {FONT_FAMILY}; padding: 0 6px;")
 
-        self.ai_pill = QLabel("AI: Lokal")
+        self.ai_pill = QLabel(tr("ai_local"))
         self.ai_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.ai_pill.setFixedHeight(22)
         self.ai_pill.setStyleSheet(f"background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.11); border-radius: 7px; color: #A78BFA; font-size: 9px; font-weight: 700; font-family: {FONT_FAMILY}; padding: 0 6px;")
@@ -1100,6 +1115,8 @@ class NotchToolsSubpanel(QWidget):
 
     def apply_language(self):
         self.snap_lbl.setText(tr("snap_lbl"))
+        if self.ai_pill.text() in ("AI: Lokal", "AI: Local", "AI: ローカル"):
+            self.ai_pill.setText(tr("ai_local"))
         for b, key in self._snap_btns:
             b.setText(tr(key))
         for b, key in self._util_btns:
@@ -1141,21 +1158,21 @@ class CameraMirrorPopup(QWidget):
         lay.setSpacing(6)
 
         hdr = QHBoxLayout()
-        self.lbl_status = QLabel("Camera Mirror")
+        self.lbl_status = QLabel(tr("cam_title"))
         self.lbl_status.setStyleSheet(f"color: #FFFFFF; font-size: 11px; font-weight: 700; font-family: {FONT_FAMILY}; border: none;")
-        b_close = QPushButton("Tutup")
-        b_close.setFixedHeight(20)
-        b_close.setStyleSheet(_BTN_GLASS)
-        b_close.clicked.connect(self.stop_and_hide)
+        self.b_close = QPushButton(tr("btn_close"))
+        self.b_close.setFixedHeight(20)
+        self.b_close.setStyleSheet(_BTN_GLASS)
+        self.b_close.clicked.connect(self.stop_and_hide)
         hdr.addWidget(self.lbl_status)
         hdr.addStretch()
-        hdr.addWidget(b_close)
+        hdr.addWidget(self.b_close)
         lay.addLayout(hdr)
 
         self.video_container = QWidget()
         self.video_lay = QVBoxLayout(self.video_container)
         self.video_lay.setContentsMargins(0, 0, 0, 0)
-        self.fallback_lbl = QLabel("Memeriksa webcam...")
+        self.fallback_lbl = QLabel(tr("cam_checking"))
         self.fallback_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.fallback_lbl.setWordWrap(True)
         self.fallback_lbl.setStyleSheet("color: rgba(255,255,255,0.65); font-size: 11px; border: none;")
@@ -1182,7 +1199,7 @@ class CameraMirrorPopup(QWidget):
             cams = QMediaDevices.videoInputs()
             if not cams:
                 self.fallback_lbl.show()
-                self.fallback_lbl.setText("Tidak ada webcam terdeteksi di laptop ini.")
+                self.fallback_lbl.setText(tr("cam_none"))
                 return
             self.fallback_lbl.hide()
             vw = QVideoWidget(self.video_container)
@@ -1200,7 +1217,14 @@ class CameraMirrorPopup(QWidget):
             self.lbl_status.setText(cams[0].description()[:24])
         except Exception as e:
             self.fallback_lbl.show()
-            self.fallback_lbl.setText(f"Kamera sedang digunakan aplikasi lain atau tidak tersedia.\n({e})")
+            self.fallback_lbl.setText(tr("cam_busy", err=e))
+
+    def apply_language(self):
+        self.b_close.setText(tr("btn_close"))
+        if not self._camera:
+            self.lbl_status.setText(tr("cam_title"))
+            if "webcam" in self.fallback_lbl.text().lower() or "カメラ" in self.fallback_lbl.text():
+                self.fallback_lbl.setText(tr("cam_checking"))
 
     def stop_and_hide(self):
         try:
@@ -1239,7 +1263,7 @@ class TeleprompterPopup(QWidget):
 
         hdr = QHBoxLayout()
         hdr.setSpacing(6)
-        self.b_play = QPushButton("Putar Naskah")
+        self.b_play = QPushButton(tr("tele_play"))
         self.b_play.setFixedHeight(20)
         self.b_play.setStyleSheet(_BTN_ACTIVE)
         self.b_play.clicked.connect(self._toggle_play)
@@ -1249,16 +1273,17 @@ class TeleprompterPopup(QWidget):
         self.spd.setValue(2)
         self.spd.setFixedWidth(72)
 
-        b_close = QPushButton("Tutup")
-        b_close.setFixedHeight(20)
-        b_close.setStyleSheet(_BTN_GLASS)
-        b_close.clicked.connect(lambda: (self._scroll_timer.stop(), self.hide()))
+        self.b_close = QPushButton(tr("btn_close"))
+        self.b_close.setFixedHeight(20)
+        self.b_close.setStyleSheet(_BTN_GLASS)
+        self.b_close.clicked.connect(lambda: (self._scroll_timer.stop(), self.hide()))
 
+        self.lbl_speed = QLabel(tr("tele_speed"))
         hdr.addWidget(self.b_play)
-        hdr.addWidget(QLabel("Kecepatan"))
+        hdr.addWidget(self.lbl_speed)
         hdr.addWidget(self.spd)
         hdr.addStretch()
-        hdr.addWidget(b_close)
+        hdr.addWidget(self.b_close)
         lay.addLayout(hdr)
 
         self.script_box = QTextEdit()
@@ -1266,8 +1291,13 @@ class TeleprompterPopup(QWidget):
         lay.addWidget(self.script_box, stretch=1)
         root.addWidget(card)
 
+    def apply_language(self):
+        self.b_play.setText(tr("tele_pause") if self._scrolling else tr("tele_play"))
+        self.lbl_speed.setText(tr("tele_speed"))
+        self.b_close.setText(tr("btn_close"))
+
     def show_script(self, text: str, screen):
-        default_msg = "Selamat pagi semuanya, hari ini kita akan membahas progres terbaru...\n(Tempel atau tulis naskah di Tab Fokus → Catatan/Skrip)"
+        default_msg = tr("tele_default")
         self.script_box.setPlainText(text.strip() or default_msg)
         if screen:
             g = screen.geometry()
@@ -1279,10 +1309,10 @@ class TeleprompterPopup(QWidget):
         self._scrolling = not self._scrolling
         if self._scrolling:
             self._scroll_timer.start()
-            self.b_play.setText("Jeda")
+            self.b_play.setText(tr("tele_pause"))
         else:
             self._scroll_timer.stop()
-            self.b_play.setText("Putar Naskah")
+            self.b_play.setText(tr("tele_play"))
 
     def _step_scroll(self):
         sb = self.script_box.verticalScrollBar()
@@ -1290,7 +1320,7 @@ class TeleprompterPopup(QWidget):
         if sb.value() >= sb.maximum():
             self._scrolling = False
             self._scroll_timer.stop()
-            self.b_play.setText("Putar Naskah")
+            self.b_play.setText(tr("tele_play"))
 
 
 class ColorEyedropperOverlay(QWidget):
@@ -1457,7 +1487,7 @@ class PinnedCaptureCard(QWidget):
         self.setStyleSheet("QWidget { background: #141720; border: 1px solid rgba(255,255,255,0.22); border-radius: 10px; }")
 
         hdr = QHBoxLayout()
-        t = QLabel("📌 Pin Capture")
+        t = QLabel(tr("pin_capture"))
         t.setStyleSheet(f"color: #FFF; font-size: 10px; font-weight: 700; border: none; font-family: {FONT_FAMILY};")
         b = QPushButton("✕")
         b.setFixedSize(18, 18)
@@ -1500,24 +1530,30 @@ class CleanLockOverlay(QWidget):
         lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.setSpacing(14)
 
-        lbl = QLabel("Mode Pembersihan Layar & Keyboard Aktif")
-        lbl.setStyleSheet(f"color: #FFFFFF; font-size: 18px; font-weight: 700; font-family: {FONT_FAMILY};")
-        lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        sub = QLabel("Silakan bersihkan layar dan keyboard dengan aman.\nTahan tombol di bawah selama 1 detik (atau tahan ESC) untuk membuka kembali.")
-        sub.setStyleSheet(f"color: rgba(255,255,255,0.58); font-size: 12px; font-family: {FONT_FAMILY};")
-        sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_clean_title = QLabel(tr("clean_title"))
+        self.lbl_clean_title.setStyleSheet(f"color: #FFFFFF; font-size: 18px; font-weight: 700; font-family: {FONT_FAMILY};")
+        self.lbl_clean_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_clean_sub = QLabel(tr("clean_sub"))
+        self.lbl_clean_sub.setStyleSheet(f"color: rgba(255,255,255,0.58); font-size: 12px; font-family: {FONT_FAMILY};")
+        self.lbl_clean_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        self.btn_unlock = QPushButton("Tahan 1 Detik untuk Buka Kunci")
+        self.btn_unlock = QPushButton(tr("clean_btn"))
         self.btn_unlock.setFixedSize(230, 38)
         self.btn_unlock.setStyleSheet(_BTN_ACTIVE)
         self.btn_unlock.pressed.connect(self._start_hold)
         self.btn_unlock.released.connect(self._stop_hold)
 
-        lay.addWidget(lbl)
-        lay.addWidget(sub)
+        lay.addWidget(self.lbl_clean_title)
+        lay.addWidget(self.lbl_clean_sub)
         lay.addWidget(self.btn_unlock, alignment=Qt.AlignmentFlag.AlignCenter)
 
+    def apply_language(self):
+        self.lbl_clean_title.setText(tr("clean_title"))
+        self.lbl_clean_sub.setText(tr("clean_sub"))
+        self.btn_unlock.setText(tr("clean_btn"))
+
     def activate_clean_mode(self, screen):
+        self.apply_language()
         scr = screen or QGuiApplication.primaryScreen()
         if scr:
             self.setGeometry(scr.geometry())
@@ -1534,12 +1570,12 @@ class CleanLockOverlay(QWidget):
     def _stop_hold(self):
         self._hold_timer.stop()
         self._hold_progress = 0
-        self.btn_unlock.setText("Tahan 1 Detik untuk Buka Kunci")
+        self.btn_unlock.setText(tr("clean_btn"))
 
     def _step_hold(self):
         self._hold_progress += 50
         pct = min(100, int((self._hold_progress / 1000.0) * 100))
-        self.btn_unlock.setText(f"Membuka Kunci... {pct}%")
+        self.btn_unlock.setText(tr("clean_unlocking", pct=pct))
         if self._hold_progress >= 1000:
             self._finish_unlock()
 
@@ -1661,28 +1697,7 @@ class NotchCommandPalette(QWidget):
         self._icon_cache: dict[str, QIcon] = {}
         self._dynamic_snapshot: dict = {}
 
-        self.commands = [
-            ("Tab: Musik & Lirik", "Notch Tab", "tab:music"),
-            ("Tab: Sound Mixer Per-Aplikasi", "Notch Tab", "tab:mixer"),
-            ("Tab: File & Screenshot Shelf", "Notch Tab", "tab:tray"),
-            ("Tab: Riwayat Clipboard & Snippets", "Notch Tab", "tab:clipboard"),
-            ("Tab: Fokus, Pomodoro & Catatan", "Notch Tab", "tab:focus"),
-            ("Tab: Kalender, Alat, Snap & AI", "Notch Tab", "tab:utility"),
-            ("Ambil Screenshot Area (Stage ke Shelf)", "Aksi Notch", "act:capture"),
-            ("Pemilih Warna Layar (Color Eyedropper)", "Aksi Notch", "act:eyedropper"),
-            ("Buka Camera Mirror", "Aksi Notch", "act:camera"),
-            ("Toggle Keep Awake (Anti-Tidur)", "Aksi Notch", "act:caffeine"),
-            ("Toggle Bisukan Mikrofon Global", "Aksi Notch", "act:mic_mute"),
-            ("Toggle Fokus DND (Jangan Ganggu)", "Aksi Notch", "act:dnd"),
-            ("Buka Zoom Teleprompter", "Aksi Notch", "act:teleprompter"),
-            ("Buka Notch Terminal (PowerShell)", "Aksi Notch", "act:terminal"),
-            ("Mode Bersihkan Layar & Keyboard", "Aksi Notch", "act:clean_lock"),
-            ("Snap Jendela ke Kiri Layar", "Window Snap", "snap:left"),
-            ("Snap Jendela ke Kanan Layar", "Window Snap", "snap:right"),
-            ("Snap Jendela ke Atas / Tengah / Penuh", "Window Snap", "snap:maximize"),
-            ("Buka Geds Spotlight Search (Alt+Space)", "Geds N&D", "act:spotlight"),
-            ("Buka Pengaturan Geds N&D", "Geds N&D", "act:settings"),
-        ]
+        self.commands = self._build_commands()
 
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 12, 12, 12)
@@ -1723,7 +1738,7 @@ class NotchCommandPalette(QWidget):
         self.list_w.itemActivated.connect(lambda _: self._run_selected())
         lay.addWidget(self.list_w, stretch=1)
 
-        self.footer_lbl = QLabel("Geds N&D Universal Command Palette  •  Enter Jalankan  •  Esc Tutup")
+        self.footer_lbl = QLabel(tr("pal_footer"))
         self.footer_lbl.setStyleSheet(f"border: none; background: transparent; color: rgba(255,255,255,0.45); font-size: 10px; font-family: {FONT_FAMILY}; padding: 0 4px;")
         lay.addWidget(self.footer_lbl)
 
@@ -1731,8 +1746,36 @@ class NotchCommandPalette(QWidget):
         APP_CATALOG.ensure_indexed_async()
         self._populate("")
 
+    @staticmethod
+    def _build_commands() -> list[tuple[str, str, str]]:
+        return [
+            (tr("pal_cmd_music"), tr("pal_tab_badge"), "tab:music"),
+            (tr("pal_cmd_mixer"), tr("pal_tab_badge"), "tab:mixer"),
+            (tr("pal_cmd_tray"), tr("pal_tab_badge"), "tab:tray"),
+            (tr("pal_cmd_clip"), tr("pal_tab_badge"), "tab:clipboard"),
+            (tr("pal_cmd_focus"), tr("pal_tab_badge"), "tab:focus"),
+            (tr("pal_cmd_util"), tr("pal_tab_badge"), "tab:utility"),
+            (tr("pal_cmd_cap"), tr("pal_act_badge"), "act:capture"),
+            (tr("pal_cmd_eye"), tr("pal_act_badge"), "act:eyedropper"),
+            (tr("pal_cmd_cam"), tr("pal_act_badge"), "act:camera"),
+            (tr("pal_cmd_caff"), tr("pal_act_badge"), "act:caffeine"),
+            (tr("pal_cmd_mic"), tr("pal_act_badge"), "act:mic_mute"),
+            (tr("pal_cmd_dnd"), tr("pal_act_badge"), "act:dnd"),
+            (tr("pal_cmd_tele"), tr("pal_act_badge"), "act:teleprompter"),
+            (tr("pal_cmd_term"), tr("pal_act_badge"), "act:terminal"),
+            (tr("pal_cmd_clean"), tr("pal_act_badge"), "act:clean_lock"),
+            (tr("pal_cmd_sleft"), tr("hud_snap"), "snap:left"),
+            (tr("pal_cmd_sright"), tr("hud_snap"), "snap:right"),
+            (tr("pal_cmd_smax"), tr("hud_snap"), "snap:maximize"),
+            (tr("pal_cmd_spot"), "Geds N&D", "act:spotlight"),
+            (tr("pal_cmd_cfg"), "Geds N&D", "act:settings"),
+        ]
+
     def apply_language(self):
+        self.commands = self._build_commands()
         self.in_edit.setPlaceholderText(tr("palette_placeholder"))
+        self.footer_lbl.setText(tr("pal_footer"))
+        self._populate(self.in_edit.text())
 
     def set_context_provider(self, fn):
         """Menghubungkan palette ke data live Notch (running windows, clipboard, snippets, shelf, downloads)."""
@@ -1796,10 +1839,10 @@ class NotchCommandPalette(QWidget):
         if raw:
             calc_val = try_evaluate_math(raw)
             if calc_val is not None:
-                self._add_item(f"= {calc_val}", "Kalkulator (Enter Salin)", f"clip:{calc_val.replace(',', '')}")
+                self._add_item(f"= {calc_val}", tr("pal_calc_badge"), f"clip:{calc_val.replace(',', '')}")
             if URL_PATTERN.match(raw):
                 url = raw if raw.startswith(("http://", "https://")) else f"https://{raw}"
-                self._add_item(f"Buka URL: {raw}", "Web", f"url:{url}")
+                self._add_item(tr("pal_open_url", url=raw), tr("pal_web_badge"), f"url:{url}")
 
         # 2. Aksi & Tab Notch (prioritas tinggi saat kosong atau cocok)
         for title, badge, code in self.commands:
@@ -1810,45 +1853,45 @@ class NotchCommandPalette(QWidget):
         for w in ctx.get("running_windows", []):
             w_title = w.get("title", "")
             exe = w.get("exe", "")
-            if self._matches(q_tokens, w_title, exe, "running jendela fokus"):
+            if self._matches(q_tokens, w_title, exe, "running window jendela focus fokus"):
                 short = w_title if len(w_title) <= 44 else w_title[:41] + "..."
-                self._add_item(short, f"Berjalan • {exe}", f"hwnd:{w.get('hwnd', 0)}")
+                self._add_item(short, tr("pal_running", exe=exe), f"hwnd:{w.get('hwnd', 0)}")
 
         # 4. File Shelf & Unduhan Terbaru
         for fp in ctx.get("shelf_files", []):
             bn = os.path.basename(fp)
             if self._matches(q_tokens, bn, "shelf file"):
-                self._add_item(bn, "File Shelf", f"open_path:{fp}", self._get_file_icon(fp))
+                self._add_item(bn, tr("pal_shelf"), f"open_path:{fp}", self._get_file_icon(fp))
 
         for fp in ctx.get("recent_downloads", []):
             bn = os.path.basename(fp)
             if self._matches(q_tokens, bn, "downloads unduhan"):
-                self._add_item(bn, "Unduhan", f"open_path:{fp}", self._get_file_icon(fp))
+                self._add_item(bn, tr("pal_downloads"), f"open_path:{fp}", self._get_file_icon(fp))
 
         # 5. Snippets & Riwayat Clipboard
         for sn in ctx.get("snippets", []):
             stitle = sn.get("title", "Snippet")
             stext = sn.get("text", "")
             if self._matches(q_tokens, stitle, stext, "snippet"):
-                self._add_item(f"{stitle}: {stext[:30]}", "Snippet (Salin)", f"clip:{stext}")
+                self._add_item(f"{stitle}: {stext[:30]}", tr("pal_snippet"), f"clip:{stext}")
 
         for cb_txt in ctx.get("clipboard", []):
             clean = cb_txt.replace("\r", " ").replace("\n", " ")
             if self._matches(q_tokens, clean, "clipboard klip"):
-                self._add_item(clean[:44], "Clipboard (Salin)", f"clip:{cb_txt}")
+                self._add_item(clean[:44], tr("pal_clip"), f"clip:{cb_txt}")
 
         # 6. Pengingat (Reminders)
         for rem in ctx.get("reminders", []):
             rtxt = rem.get("text", "")
             if rtxt and self._matches(q_tokens, rtxt, "reminder pengingat"):
-                self._add_item(rtxt, "Pengingat", "tab:focus")
+                self._add_item(rtxt, tr("pal_reminder"), "tab:focus")
 
         # 7. Seluruh Aplikasi Terinstal, Start Menu, Pengaturan Windows & Tools
         app_matches = 0
         max_apps = 22 if q_tokens else 10
         for item in APP_CATALOG.get_items():
             name = item.get("name", "")
-            cat = item.get("category", "Aplikasi")
+            cat = item.get("category", tr("spot_app"))
             path = item.get("path", "")
             itype = item.get("type", "")
             if self._matches(q_tokens, name, cat, path):
@@ -1863,9 +1906,9 @@ class NotchCommandPalette(QWidget):
         if raw:
             clean_q = raw[1:].strip() if raw.startswith("?") else raw
             if clean_q:
-                self._add_item(f'Cari di Google: "{clean_q}"', "Web Search", f"web:{clean_q}")
-                self._add_item(f'Terjemahkan ke Indonesia: "{clean_q}"', "Translate ID", f"tr_id:{clean_q}")
-                self._add_item(f'Terjemahkan ke Inggris: "{clean_q}"', "Translate EN", f"tr_en:{clean_q}")
+                self._add_item(tr("pal_google", q=clean_q), "Web Search", f"web:{clean_q}")
+                self._add_item(tr("pal_tr_id", q=clean_q), "Translate ID", f"tr_id:{clean_q}")
+                self._add_item(tr("pal_tr_en", q=clean_q), "Translate EN", f"tr_en:{clean_q}")
 
         if self.list_w.count() == 0:
             empty = QListWidgetItem(tr("palette_empty"))
@@ -1895,7 +1938,7 @@ class NotchCommandPalette(QWidget):
             cb = QApplication.clipboard()
             if cb:
                 cb.setText(code[5:])
-            self.action_triggered.emit(f"notice:Disalin:{code[5:24]}")
+            self.action_triggered.emit(f"notice:{tr('hud_copied')}:{code[5:24]}")
         elif code.startswith("open_path:"):
             p = code[10:]
             try:

@@ -4,6 +4,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QLabel, QWidget
 )
 from core.config import FONT_FAMILY
+from core.i18n import tr
 
 
 class AppleLyricsWidget(QWidget):
@@ -20,7 +21,7 @@ class AppleLyricsWidget(QWidget):
         super().__init__(parent)
         self.lyrics_list = []
         self.current_idx = -1
-        self.status_msg = "Menunggu lagu..."
+        self.status_msg = tr("waiting_song")
 
         self.setStyleSheet("background: transparent; border: none;")
 
@@ -42,7 +43,7 @@ class AppleLyricsWidget(QWidget):
         self.lbl_prev.setWordWrap(True)
 
         # Baris 2: Lirik Aktif Saat Ini (Putih Bersih 100%, Tebal 700, 14.5px)
-        self.lbl_curr = QLabel("Menunggu lagu...")
+        self.lbl_curr = QLabel(tr("waiting_song"))
         self.lbl_curr.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
         self.lbl_curr.setStyleSheet(f"""
             color: #FFFFFF;
@@ -77,11 +78,15 @@ class AppleLyricsWidget(QWidget):
         self.current_idx = -1
         if not lyrics:
             self.lbl_prev.setText("")
-            self.lbl_curr.setText(status if status else "Lirik belum tersedia")
+            self.lbl_curr.setText(status if status else tr("lyrics_unavailable"))
             self.lbl_curr.setStyleSheet(f"color: rgba(255, 255, 255, 0.55); background: transparent; border: none; font-family: {FONT_FAMILY};")
             self.lbl_next.setText("")
         else:
             self.lbl_curr.setStyleSheet(f"color: #FFFFFF; background: transparent; border: none; font-family: {FONT_FAMILY}; font-weight: 700;")
+
+    def apply_language(self):
+        if not self.lyrics_list:
+            self.lbl_curr.setText(tr("waiting_song"))
 
     def sync_time(self, elapsed_sec: float) -> str:
         """Menyinkronkan posisi lirik dengan detik lagu saat ini."""

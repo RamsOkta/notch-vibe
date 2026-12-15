@@ -422,6 +422,9 @@ class LivingNotch(QWidget):
         self.btn_goto_lyrics.setToolTip(tr("lyrics_tooltip"))
         self.m1_btn_mic.setToolTip(tr("mic_tooltip"))
         self.m1_btn_mute.setToolTip(tr("mute_tooltip"))
+        self.privacy_cam_dot.setToolTip(tr("notch_cam_active"))
+        self.privacy_mic_dot.setToolTip(tr("notch_mic_active"))
+        self.hud_action_btn.setText(tr("hud_action"))
 
         if not self.has_media:
             self.current_title = tr("no_music")
@@ -437,9 +440,15 @@ class LivingNotch(QWidget):
             self._weather_text = tr("weather_local")
         self.tools_subpanel.weather_pill.setText(self._weather_text)
 
-        for sub in (self.mixer_page, self.tray_page, self.clip_page, self.focus_page, self.tools_subpanel, self.cmd_palette):
+        for sub in (
+            self.mixer_page, self.tray_page, self.clip_page, self.focus_page,
+            self.tools_subpanel, self.cmd_palette, self.terminal_page,
+            self.camera_popup, self.teleprompter_popup, self.clean_lock_overlay,
+            self.lyrics_widget, self.calendar_widget,
+        ):
             if hasattr(sub, "apply_language"):
                 sub.apply_language()
+        self.calendar_widget.update()
 
     def _apply_privacy_capture_mode(self):
         hide_cap = bool(self.notch_cfg.get("hide_from_capture", False))
@@ -566,11 +575,11 @@ class LivingNotch(QWidget):
         self.mini_art.hide()
         left_box.addWidget(self.mini_art)
 
-        self.privacy_cam_dot = _PrivacyDot(QColor(48, 209, 88), "Kamera sedang aktif", self)
+        self.privacy_cam_dot = _PrivacyDot(QColor(48, 209, 88), tr("notch_cam_active"), self)
         self.privacy_cam_dot.hide()
         left_box.addWidget(self.privacy_cam_dot)
 
-        self.privacy_mic_dot = _PrivacyDot(QColor(255, 159, 10), "Mikrofon sedang aktif", self)
+        self.privacy_mic_dot = _PrivacyDot(QColor(255, 159, 10), tr("notch_mic_active"), self)
         self.privacy_mic_dot.hide()
         left_box.addWidget(self.privacy_mic_dot)
 
@@ -713,7 +722,7 @@ class LivingNotch(QWidget):
         self.hud_bar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         hud_lay.addWidget(self.hud_bar, stretch=1)
 
-        self.hud_action_btn = QPushButton("Aksi")
+        self.hud_action_btn = QPushButton(tr("hud_action"))
         self.hud_action_btn.setFixedHeight(19)
         self.hud_action_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.hud_action_btn.setStyleSheet(f"QPushButton {{ background: #0A84FF; color: #FFF; border: none; border-radius: 6px; padding: 0 8px; font-size: 9px; font-weight: 700; font-family: {FONT_FAMILY}; }}")
@@ -1167,11 +1176,11 @@ class LivingNotch(QWidget):
                     short = fn if len(fn) <= 18 else fn[:15] + "..."
                     self._show_hud(
                         "tray_shelf",
-                        f"Unduhan: {short}",
+                        tr("hud_download", name=short),
                         1.0,
-                        "Selesai",
+                        tr("hud_done"),
                         QColor(52, 211, 153),
-                        action_label="Buka",
+                        action_label=tr("open_btn"),
                         action_cb=lambda p=fpath: os.startfile(p),
                     )
                 break
@@ -1198,18 +1207,18 @@ class LivingNotch(QWidget):
                         "lock",
                         f"USB ({lt}:) {drv['label'][:12]}",
                         1.0,
-                        "Siap",
+                        tr("hud_usb_ready"),
                         QColor(56, 189, 248),
-                        action_label="Eject",
+                        action_label=tr("hud_eject"),
                         action_cb=lambda letter=lt: self._do_eject_drive(letter),
                     )
 
     def _do_eject_drive(self, letter: str):
         ok = eject_removable_drive(letter)
         if ok:
-            self._show_hud("lock", f"USB ({letter}:) Aman Dicabut", 1.0, "OK", QColor(52, 211, 153))
+            self._show_hud("lock", tr("hud_usb_safe", lt=letter), 1.0, "OK", QColor(52, 211, 153))
         else:
-            self._show_hud("lock", f"USB ({letter}:) Sedang Dipakai", 1.0, "Sibuk", QColor(255, 159, 10))
+            self._show_hud("lock", tr("hud_usb_busy", lt=letter), 1.0, tr("hud_busy"), QColor(255, 159, 10))
 
     # =========================================================================
     # Tab-Aware Smart Intellihide & Top-Bezel Edge Summon
@@ -1545,14 +1554,14 @@ class LivingNotch(QWidget):
         self._active_timer_text = txt
         if txt == "SELESAI!":
             self._refresh_live_badge()
-            self._show_hud("sun", "Timer Fokus Selesai!", 1.0, "00:00", QColor(52, 211, 153))
+            self._show_hud("sun", tr("hud_timer_done"), 1.0, "00:00", QColor(52, 211, 153))
             return
         self._refresh_live_badge()
 
     def _on_keep_awake_toggled(self, enabled: bool):
         self.keep_awake_ctrl.set_active(enabled)
         self._refresh_live_badge()
-        self._emit_notice_hud("Keep Awake", "AKTIF" if enabled else "Nonaktif")
+        self._emit_notice_hud("Keep Awake", tr("hud_on") if enabled else tr("hud_off"))
 
     def _on_dnd_toggled(self, enabled: bool):
         self._dnd_active = enabled
@@ -1609,7 +1618,7 @@ class LivingNotch(QWidget):
         self.tray_page.add_files([img_path])
         self._show_hud(
             "snip",
-            "Tangkapan Disimpan ke Shelf",
+            tr("hud_capture_saved"),
             1.0,
             "PNG",
             QColor(56, 189, 248),
@@ -1632,7 +1641,7 @@ class LivingNotch(QWidget):
         QTimer.singleShot(140, lambda: self.eyedropper_overlay.start_capture(self._get_target_screen()))
 
     def _on_color_picked(self, hex_code: str):
-        self._show_hud("palette", f"Warna Disalin: {hex_code}", 1.0, hex_code, QColor(hex_code))
+        self._show_hud("palette", tr("hud_color_copied", hex=hex_code), 1.0, hex_code, QColor(hex_code))
 
     def _snap_active_window(self, zone: str):
         if not IS_WINDOWS:
@@ -1642,7 +1651,7 @@ class LivingNotch(QWidget):
             for w in data.get("windows", []):
                 if not w.get("minimized") and w.get("hwnd"):
                     snap_window(w["hwnd"], zone)
-                    self._emit_notice_hud("Window Snap", zone.title())
+                    self._emit_notice_hud(tr("hud_snap"), zone.title())
                     return
 
     def _get_palette_context(self) -> dict:
@@ -1858,14 +1867,14 @@ class LivingNotch(QWidget):
         elif percent >= target_full and not self._full_charge_notified:
             self._full_charge_notified = True
             if self.notch_cfg.get("show_hud_popups", True) and not self.is_expanded:
-                self._show_hud("sun", f"Baterai Mencapai Target ({percent}%)", percent / 100.0, "Cabut", QColor(52, 211, 153))
+                self._show_hud("sun", tr("hud_full_bat", pct=percent), percent / 100.0, tr("hud_unplug"), QColor(52, 211, 153))
 
         if self._prev_charging is not None and self._prev_charging != is_charging:
             if self.notch_cfg.get("show_hud_popups", True) and not self.is_expanded:
                 if is_charging:
-                    self._show_hud("sun", "Mengisi Daya", percent / 100.0, f"⚡ {percent}%", QColor(52, 211, 153))
+                    self._show_hud("sun", tr("hud_charging"), percent / 100.0, f"⚡ {percent}%", QColor(52, 211, 153))
                 else:
-                    self._show_hud("sun", "Mode Baterai", percent / 100.0, f"{percent}%", QColor(251, 191, 36))
+                    self._show_hud("sun", tr("hud_battery_mode"), percent / 100.0, f"{percent}%", QColor(251, 191, 36))
         self._prev_charging = is_charging
 
     @staticmethod
@@ -1885,8 +1894,12 @@ class LivingNotch(QWidget):
         self.is_playing = bool(info.get("is_playing", False))
         self.last_position = float(info.get("position", 0.0))
         self.track_duration = max(1.0, float(info.get("duration", 210.0)))
-        new_title = info.get("title", "Tidak ada musik")
-        new_artist = info.get("artist", "Putar Spotify / YouTube")
+        if self.has_media:
+            new_title = info.get("title", tr("no_music"))
+            new_artist = info.get("artist", tr("play_hint"))
+        else:
+            new_title = tr("no_music")
+            new_artist = tr("play_hint")
 
         self.waveform.set_playing(self.is_playing)
         self.mini_art.setVisible(self.is_playing and self.has_media and not self.is_expanded)
@@ -2107,49 +2120,49 @@ class LivingNotch(QWidget):
             QMenu::separator {{ height: 1px; background-color: rgba(255, 255, 255, 0.10); margin: 4px 8px; }}
         """)
 
-        pin_act = QAction("Lepas Kunci Notch (Unpin)" if self.is_pinned else "Kunci Notch Terbuka (Pin)", self)
+        pin_act = QAction(tr("notch_unpin_act") if self.is_pinned else tr("notch_pin_act"), self)
         pin_act.triggered.connect(self._toggle_pin)
         menu.addAction(pin_act)
 
-        pal_act = QAction("Command Palette (Ctrl+Shift+K)", self)
+        pal_act = QAction(tr("palette_tooltip"), self)
         pal_act.triggered.connect(self.open_command_palette)
         menu.addAction(pal_act)
 
         menu.addSeparator()
         for title, tab in (
-            ("Tab Musik & Sound Mixer", "music"),
-            ("Tab File Shelf & Converter", "tray"),
-            ("Tab Clipboard & Snippets", "clipboard"),
-            ("Tab Fokus, Pomodoro & Catatan", "focus"),
-            ("Tab Kalender, Kamera & Alat", "utility"),
+            (tr("notch_ctx_music"), "music"),
+            (tr("notch_ctx_tray"), "tray"),
+            (tr("notch_ctx_clip"), "clipboard"),
+            (tr("notch_ctx_focus"), "focus"),
+            (tr("notch_ctx_util"), "utility"),
         ):
             act = QAction(title, self)
             act.triggered.connect(lambda checked=False, t=tab: (self._switch_tab(t), self._expand_notch()))
             menu.addAction(act)
 
         menu.addSeparator()
-        snip_act = QAction("Ambil Screenshot Area ke Shelf", self)
+        snip_act = QAction(tr("notch_ctx_snip"), self)
         snip_act.triggered.connect(self._action_capture_area)
         menu.addAction(snip_act)
 
-        eye_act = QAction("Ambil Warna Layar (Eyedropper)", self)
+        eye_act = QAction(tr("notch_ctx_eye"), self)
         eye_act.triggered.connect(self._action_eyedropper)
         menu.addAction(eye_act)
 
-        cam_act = QAction("Buka Camera Mirror", self)
+        cam_act = QAction(tr("notch_ctx_cam"), self)
         cam_act.triggered.connect(self._toggle_camera_mirror)
         menu.addAction(cam_act)
 
-        clean_act = QAction("Mode Bersihkan Layar & Keyboard", self)
+        clean_act = QAction(tr("notch_ctx_clean"), self)
         clean_act.triggered.connect(self._activate_clean_lock)
         menu.addAction(clean_act)
 
         menu.addSeparator()
-        cfg_act = QAction("⚙ Pengaturan Geds N&D...", self)
+        cfg_act = QAction(tr("dock_menu_settings"), self)
         cfg_act.triggered.connect(self.settings_requested.emit)
         menu.addAction(cfg_act)
 
-        quit_act = QAction("Keluar dari Geds N&D", self)
+        quit_act = QAction(tr("dock_menu_quit"), self)
         quit_act.triggered.connect(QApplication.instance().quit)
         menu.addAction(quit_act)
 
