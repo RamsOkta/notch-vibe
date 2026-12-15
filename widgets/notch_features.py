@@ -1,5 +1,5 @@
 """
-Nusa Notchy Ecosystem Widgets & Overlays (macOS Sequoia / Notchy Edition)
+Geds N&D Notchy Ecosystem Widgets & Overlays (macOS Sequoia / Notchy Edition)
 =========================================================================
 Kumpulan modul lengkap terinspirasi penuh dari Notchy dengan kompatibilitas 100% Windows:
 - Clipboard History & Smart Actions (URL, Hex Color, Email, Pin Favorit) + Snippets + Search/Translate 9 Mesin
@@ -31,8 +31,8 @@ from PyQt6.QtWidgets import (
     QScrollArea, QStackedWidget, QFileDialog, QComboBox, QCheckBox, QGraphicsDropShadowEffect
 )
 
-from config import FONT_FAMILY, UI_FONT, IS_WINDOWS
-from system_api import (
+from core.config import FONT_FAMILY, UI_FONT, IS_WINDOWS
+from core.system_api import (
     WindowManagerWin32,
     AudioPeakAndMixerController,
     snap_window,
@@ -1350,7 +1350,7 @@ class ScreenCaptureOverlay(QWidget):
             dpr = self._shot.devicePixelRatio() or 1.0
             phys_r = QRect(int(r.x() * dpr), int(r.y() * dpr), int(r.width() * dpr), int(r.height() * dpr))
             cropped = self._shot.copy(phys_r)
-            out_dir = os.path.expanduser(r"~\Pictures\NusaCaptures")
+            out_dir = os.path.expanduser(r"~\Pictures\GedsNDCaptures")
             os.makedirs(out_dir, exist_ok=True)
             out_path = os.path.join(out_dir, f"Capture_{time.strftime('%Y%m%d_%H%M%S')}.png")
             cropped.save(out_path, "PNG")
@@ -1609,7 +1609,7 @@ class NotchCommandPalette(QWidget):
             ("Aksi: Mode Bersihkan Layar & Keyboard", "act:clean_lock"),
             ("Aksi: Snap Jendela ke Kiri Layar", "snap:left"),
             ("Aksi: Snap Jendela ke Kanan Layar", "snap:right"),
-            ("Aksi: Buka Pengaturan Nusa macOS", "act:settings"),
+            ("Aksi: Buka Pengaturan Geds N&D", "act:settings"),
         ]
 
         root = QVBoxLayout(self)

@@ -32,7 +32,7 @@ def fetch_lyrics_from_lrclib(clean_title: str, clean_artist: str, raw_title: str
     if cache_key in _LYRICS_CACHE:
         return _LYRICS_CACHE[cache_key]
 
-    headers = {"User-Agent": "NusaMacNotch/2.0"}
+    headers = {"User-Agent": "GedsND/2.0"}
 
     # 1. Coba pencarian presisi via /api/get (jika ada durasi lagu)
     if duration > 10.0 and clean_title:

@@ -58,7 +58,7 @@
     "ambient_album_glow": true,
     "live_audio_spectrum": true,
     "dev_api_enabled": true,
-    "dev_api_token": "nusa-local-dev",
+    "dev_api_token": "geds-local-dev",
     "timer_mascot": "orb",
     "notes": "",
     "reminders": [],

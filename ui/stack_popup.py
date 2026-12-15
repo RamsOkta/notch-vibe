@@ -1,6 +1,6 @@
 """
-Nusa macOS Dock Downloads Stack Popup
-=====================================
+Geds N&D (Notch & Dock) — Downloads Stack Popup
+===============================================
 Flyout Stack Folder ala macOS Dock saat mengklik ikon Downloads:
 - Menampilkan 12 file terbaru di folder Unduhan (~/Downloads) lengkap dengan ikon OS tajam.
 - Klik tunggal untuk langsung membuka file.
@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
     QListWidget, QListWidgetItem, QFrame, QFileIconProvider, QGraphicsDropShadowEffect
 )
 
-from config import FONT_FAMILY, UI_FONT, get_theme
+from core.config import FONT_FAMILY, UI_FONT, get_theme
 
 
 def _fmt_size(num_bytes: int) -> str:

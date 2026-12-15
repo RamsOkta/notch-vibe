@@ -1,6 +1,6 @@
 """
-Nusa macOS Suite (MacBook Pro Dynamic Notch + macOS Sequoia Dock + Spotlight + Control Center)
-==============================================================================================
+Geds N&D (Notch & Dock) — MacBook Pro Dynamic Notch + macOS Sequoia Dock Suite
+================================================================================
 Entry point terpadu yang dioptimalkan untuk berjalan super ringan & mulus di semua spek laptop:
 - HiDPI PassThrough scaling (razor-sharp di layar 100%, 125%, 150%, 200%).
 - Single-Instance Mutex Guard agar tidak pernah berjalan ganda secara tidak sengaja.
@@ -10,38 +10,43 @@ Entry point terpadu yang dioptimalkan untuk berjalan super ringan & mulus di sem
 - Jaminan pemulihan Taskbar Windows 100% aman saat keluar maupun Ctrl+C.
 """
 
+import os
 import sys
 import signal
 import ctypes
 
-from PyQt6.QtCore import Qt, QPointF
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QIcon, QPixmap, QPainter, QColor, QLinearGradient, QAction
 from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
 
-from config import IS_WINDOWS
-from system_api import (
+from core.config import IS_WINDOWS
+from core.system_api import (
     SystemAudioController,
     SystemBrightnessController,
     SystemStatsMonitor,
     WindowManagerWin32,
-    load_nusa_config,
-    save_nusa_config,
+    load_config,
+    save_config,
     set_windows_taskbar_visible,
 )
 from media import MediaWorker
-from notch_window import LivingNotch
-from dock_window import LivingDock
-from dock_settings import NusaSettingsDialog
+from ui.notch_window import LivingNotch
+from ui.dock_window import LivingDock
+from ui.settings_dialog import GedsSettingsDialog
 
 
 def _acquire_single_instance_mutex():
-    """Mencegah duplikasi proses Nusa berjalan bersamaan (Windows Named Mutex)."""
+    """Mencegah duplikasi proses Geds N&D berjalan bersamaan (Windows Named Mutex)."""
     if not IS_WINDOWS:
         return None
     try:
         kernel32 = ctypes.windll.kernel32
         ERROR_ALREADY_EXISTS = 183
-        h_mutex = kernel32.CreateMutexW(None, True, "Global\\NusaMacOS_LivingSuite_Mutex_v2")
+        h_mutex = kernel32.CreateMutexW(None, True, "Global\\GedsND_NotchAndDock_Mutex_v1")
         if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
             if h_mutex:
                 kernel32.CloseHandle(h_mutex)
@@ -81,14 +86,14 @@ def main():
 
     mutex = _acquire_single_instance_mutex()
     if mutex is False:
-        print("[Nusa macOS] Aplikasi sudah berjalan di latar belakang.")
+        print("[Geds N&D] Aplikasi sudah berjalan di latar belakang.")
         sys.exit(0)
 
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
 
-    # Muat konfigurasi terpadu (auto-migrasi dari dock_config.json jika ada)
-    config = load_nusa_config()
+    # Muat konfigurasi terpadu (auto-migrasi otomatis dari konfigurasi lama)
+    config = load_config()
 
     # Shared Core Engines (1 instance untuk seluruh suite -> hemat RAM & CPU!)
     audio_ctrl = SystemAudioController()
@@ -125,13 +130,13 @@ def main():
             active_dialog["ref"].raise_()
             active_dialog["ref"].activateWindow()
             return
-        dlg = NusaSettingsDialog(config)
+        dlg = GedsSettingsDialog(config)
         active_dialog["ref"] = dlg
 
         def on_saved(new_cfg: dict):
             config.clear()
             config.update(new_cfg)
-            save_nusa_config(config)
+            save_config(config)
             dock.apply_config(config)
             notch.apply_config(config)
 
@@ -147,18 +152,18 @@ def main():
 
     # 4. System Tray Icon (Akses Darurat & Cepat di Notification Area)
     tray = QSystemTrayIcon(_build_tray_icon(), app)
-    tray.setToolTip("Nusa macOS Suite (Alt+Space Spotlight • Ctrl+Shift+K Palette)")
+    tray.setToolTip("Geds N&D (Notch & Dock) • Alt+Space Spotlight • Ctrl+Shift+K Palette")
     tray_menu = QMenu()
 
     act_spot = QAction("Buka Spotlight Search (Alt + Space)", app)
     act_spot.triggered.connect(dock._action_open_spotlight)
     tray_menu.addAction(act_spot)
 
-    act_pal = QAction("Buka Notch Command Palette (Ctrl + Shift + K)", app)
+    act_pal = QAction("Buka Command Palette (Ctrl + Shift + K)", app)
     act_pal.triggered.connect(notch.open_command_palette)
     tray_menu.addAction(act_pal)
 
-    act_cfg = QAction("Pengaturan Nusa macOS...", app)
+    act_cfg = QAction("Pengaturan Geds N&D...", app)
     act_cfg.triggered.connect(open_unified_settings)
     tray_menu.addAction(act_cfg)
 
@@ -167,7 +172,7 @@ def main():
     tray_menu.addAction(act_restore_tb)
 
     tray_menu.addSeparator()
-    act_quit = QAction("Keluar dari Nusa macOS", app)
+    act_quit = QAction("Keluar dari Geds N&D", app)
     act_quit.triggered.connect(app.quit)
     tray_menu.addAction(act_quit)
 
@@ -191,7 +196,7 @@ def main():
     # Tangani Ctrl+C dengan bersih agar Taskbar Windows selalu dipulihkan
     signal.signal(signal.SIGINT, lambda *_: app.quit())
 
-    print("[Nusa macOS] Siap! Tekan Alt+Space (Spotlight) atau Ctrl+Shift+K (Notch Command Palette).")
+    print("[Geds N&D (Notch & Dock)] Siap! Tekan Alt+Space (Spotlight) atau Ctrl+Shift+K (Command Palette).")
     sys.exit(app.exec())
 
 

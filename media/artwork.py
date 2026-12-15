@@ -23,7 +23,7 @@ def fetch_artwork_url(title: str, artist: str) -> str:
             continue
         try:
             url = f"https://itunes.apple.com/search?term={urllib.parse.quote(q)}&entity=song&limit=1"
-            resp = requests.get(url, timeout=3.5, headers={"User-Agent": "NusaMacNotch/2.0"})
+            resp = requests.get(url, timeout=3.5, headers={"User-Agent": "GedsND/2.0"})
             if resp.status_code == 200:
                 data = resp.json()
                 if data.get("results"):
@@ -47,7 +47,7 @@ def download_artwork_bytes(url: str) -> bytes:
         return _IMAGE_BYTES_CACHE[url]
 
     try:
-        resp = requests.get(url, timeout=4.0, headers={"User-Agent": "NusaMacNotch/2.0"})
+        resp = requests.get(url, timeout=4.0, headers={"User-Agent": "GedsND/2.0"})
         if resp.status_code == 200 and resp.content:
             _IMAGE_BYTES_CACHE[url] = resp.content
             return resp.content

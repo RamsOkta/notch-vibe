@@ -3,12 +3,12 @@ from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QVBoxLayout, QLabel, QWidget
 )
-from config import FONT_FAMILY
+from core.config import FONT_FAMILY
 
 
 class AppleLyricsWidget(QWidget):
     """
-    Tampilan Lirik Karaoke Kolom Kanan Sesuai Gambar 2 Nusa:
+    Tampilan Lirik Karaoke Kolom Kanan Geds N&D:
     - Tidak terpotong (Auto-Wrap dengan alokasi ruang vertikal optimal)
     - Teks Rata Kiri (Left-Aligned) Bersih
     - Baris 1: Lirik sebelumnya (11.5px, color: rgba(255, 255, 255, 0.35))

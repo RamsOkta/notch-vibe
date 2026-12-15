@@ -1,7 +1,7 @@
 """
-Nusa MacBook Pro Living Notch (macOS Sequoia + Notchy Edition)
-==================================================================
-Menghadirkan seluruh pengalaman MacBook Pro Dynamic Notch & Notchy ke Windows 10/11:
+Geds N&D (Notch & Dock) — MacBook Pro Living Notch (Notchy Edition)
+===================================================================
+Menghadirkan seluruh pengalaman MacBook Pro Dynamic Notch & Notchy di Geds N&D:
 - Geometri Notch Hitam Pekat OLED (#000000) dengan telinga melengkung presisi khas MacBook Pro.
 - Anti-Clipping HiDPI & Tab-Aware Smart Intellihide:
   * Otomatis meluncur naik & tembus klik (WS_EX_TRANSPARENT) saat browser/aplikasi fullscreen
@@ -44,7 +44,7 @@ from PyQt6.QtWidgets import (
     QMenu, QFrame, QStackedWidget, QSizePolicy
 )
 
-from config import (
+from core.config import (
     IS_WINDOWS,
     COMPACT_W, COMPACT_H,
     COMPACT_MUSIC_W, COMPACT_MUSIC_H,
@@ -87,7 +87,7 @@ from widgets import (
     NotchCommandPalette,
 )
 from media import MediaWorker
-from system_api import (
+from core.system_api import (
     SystemAudioController,
     SystemBrightnessController,
     AudioPeakAndMixerController,
@@ -103,8 +103,8 @@ from system_api import (
     list_removable_drives,
     eject_removable_drive,
     snap_window,
-    load_nusa_config,
-    save_nusa_config,
+    load_config,
+    save_config,
 )
 
 
@@ -198,7 +198,7 @@ class LivingNotch(QWidget):
         shared_worker: MediaWorker | None = None,
     ):
         super().__init__()
-        self.nusa_config = config if config is not None else load_nusa_config()
+        self.nusa_config = config if config is not None else load_config()
         self.notch_cfg = self.nusa_config.get("notch", {})
 
         self._owns_audio = audio_ctrl is None
@@ -635,7 +635,7 @@ class LivingNotch(QWidget):
         right_box.addWidget(self.btn_pin)
 
         self.btn_settings = MediaIconButton("settings", size=16, parent=self)
-        self.btn_settings.setToolTip("Pengaturan Nusa macOS")
+        self.btn_settings.setToolTip("Pengaturan Geds N&D (Notch & Dock)")
         self.btn_settings.clicked.connect(self.settings_requested.emit)
         self.btn_settings.hide()
         right_box.addWidget(self.btn_settings)
@@ -1468,7 +1468,7 @@ class LivingNotch(QWidget):
             try:
                 req = urllib.request.Request(
                     "https://wttr.in/?format=%t+%C",
-                    headers={"User-Agent": "NusaNotch/1.0"},
+                    headers={"User-Agent": "GedsND/1.0"},
                 )
                 with urllib.request.urlopen(req, timeout=4.5) as resp:
                     txt = resp.read().decode("utf-8", errors="ignore").strip()
@@ -1485,7 +1485,7 @@ class LivingNotch(QWidget):
     def _persist_notch_field(self, key: str, value):
         self.notch_cfg[key] = value
         self.nusa_config["notch"] = self.notch_cfg
-        save_nusa_config(self.nusa_config)
+        save_config(self.nusa_config)
 
     def _on_snippets_changed(self, snippets: list):
         self._persist_notch_field("snippets", snippets)
@@ -1654,7 +1654,7 @@ class LivingNotch(QWidget):
                         self.end_headers()
 
                 def do_POST(self):
-                    token = notch_ref.notch_cfg.get("dev_api_token", "nusa-local-dev")
+                    token = notch_ref.notch_cfg.get("dev_api_token", "geds-local-dev")
                     auth = self.headers.get("Authorization", "")
                     if token and auth != f"Bearer {token}":
                         self.send_response(401)
@@ -2024,11 +2024,11 @@ class LivingNotch(QWidget):
         menu.addAction(clean_act)
 
         menu.addSeparator()
-        cfg_act = QAction("⚙ Pengaturan Nusa macOS...", self)
+        cfg_act = QAction("⚙ Pengaturan Geds N&D...", self)
         cfg_act.triggered.connect(self.settings_requested.emit)
         menu.addAction(cfg_act)
 
-        quit_act = QAction("Keluar dari Nusa", self)
+        quit_act = QAction("Keluar dari Geds N&D", self)
         quit_act.triggered.connect(QApplication.instance().quit)
         menu.addAction(quit_act)
 

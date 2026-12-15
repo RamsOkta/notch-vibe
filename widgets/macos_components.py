@@ -25,7 +25,7 @@ from PyQt6.QtWidgets import (
     QFrame, QPushButton, QApplication, QMenu
 )
 
-from config import FONT_FAMILY, UI_FONT
+from core.config import FONT_FAMILY, UI_FONT
 from widgets.icon_buttons import MediaIconButton
 
 
@@ -630,7 +630,7 @@ class AirDropShelfWidget(QWidget):
         if not self.staged_files:
             return
         first_dir = os.path.dirname(self.staged_files[0])
-        out_zip = os.path.join(first_dir, f"Nusa_Bundle_{int(time.time())}.zip")
+        out_zip = os.path.join(first_dir, f"GedsND_Bundle_{int(time.time())}.zip")
         try:
             with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as zf:
                 for p in self.staged_files:

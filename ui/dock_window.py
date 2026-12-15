@@ -1,6 +1,6 @@
 """
-Nusa macOS Sequoia Dynamic Dock untuk Windows 10/11
-===================================================
+Geds N&D (Notch & Dock) — macOS Sequoia Dynamic Dock untuk Windows 10/11
+========================================================================
 Pengganti Taskbar Windows bergaya autentik macOS Sequoia / Sonoma:
 - Siluet Dock kaca buram squircle (corner radius 18px) dengan 3 tema (Dark Glass, Frosted Light, OLED).
 - Ikon vektor macOS 2x Retina: Finder (wajah biru ikonik), Launchpad (3x3 warna), Mission Control,
@@ -38,7 +38,7 @@ from PyQt6.QtWidgets import (
     QApplication, QWidget, QMenu, QFileIconProvider
 )
 
-from config import (
+from core.config import (
     IS_WINDOWS,
     FONT_FAMILY,
     UI_FONT,
@@ -51,7 +51,7 @@ from config import (
     DOCK_CANVAS_H,
     get_theme,
 )
-from system_api import (
+from core.system_api import (
     SystemAudioController,
     SystemBrightnessController,
     WindowManagerWin32,
@@ -63,12 +63,12 @@ from system_api import (
     set_window_click_through,
     TASKBAR_CONTROLLER,
     resolve_exe_from_path,
-    load_nusa_config,
-    save_nusa_config,
+    load_config,
+    save_config,
 )
-from search_window import LivingSearch
-from control_center import ControlCenterPopup
-from stack_popup import DownloadsStackPopup
+from ui.search_window import LivingSearch
+from ui.control_center import ControlCenterPopup
+from ui.stack_popup import DownloadsStackPopup
 
 if IS_WINDOWS:
     user32 = ctypes.windll.user32
@@ -110,7 +110,7 @@ class LivingDock(QWidget):
     ):
         super().__init__(parent)
 
-        self.nusa_config = config if config is not None else load_nusa_config()
+        self.nusa_config = config if config is not None else load_config()
         self.dock_cfg = self.nusa_config.get("dock", {})
         self.theme_key = self.nusa_config.get("theme", "dark_glass")
 
@@ -306,7 +306,7 @@ class LivingDock(QWidget):
         dock["show_downloads_stack"] = self.show_downloads_stack
         dock["base_size"] = self.base_size
         dock["items"] = self.pinned_apps
-        save_nusa_config(self.nusa_config)
+        save_config(self.nusa_config)
 
     def apply_config(self, cfg: dict):
         """Menerapkan pengaturan baru dari dialog macOS Settings secara langsung."""
@@ -1315,7 +1315,7 @@ class LivingDock(QWidget):
                 dt_act.triggered.connect(self._action_toggle_desktop)
                 menu.addAction(dt_act)
             elif action == "spotlight":
-                sp_act = QAction("Buka Nusa Spotlight (Alt + Space)", self)
+                sp_act = QAction("Buka Geds Spotlight (Alt + Space)", self)
                 sp_act.triggered.connect(self._action_open_spotlight)
                 menu.addAction(sp_act)
                 st_act = QAction("Buka Start Menu Bawaan Windows", self)
@@ -1367,7 +1367,7 @@ class LivingDock(QWidget):
             menu.addSeparator()
 
         # Menu Dock & Pengaturan Utama
-        cfg_act = QAction("⚙ Pengaturan Nusa macOS...", self)
+        cfg_act = QAction("⚙ Pengaturan Geds N&D...", self)
         cfg_act.setFont(QFont(UI_FONT, 9, QFont.Weight.Bold))
         cfg_act.triggered.connect(self.settings_requested.emit)
         menu.addAction(cfg_act)
@@ -1385,7 +1385,7 @@ class LivingDock(QWidget):
         menu.addAction(tb_act)
 
         menu.addSeparator()
-        quit_all = QAction("Keluar dari Nusa", self)
+        quit_all = QAction("Keluar dari Geds N&D", self)
         quit_all.triggered.connect(QApplication.instance().quit)
         menu.addAction(quit_all)
 

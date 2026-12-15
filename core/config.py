@@ -4,7 +4,7 @@ import os
 IS_WINDOWS = sys.platform == "win32"
 
 # =============================================================================
-# Dimensi MacBook Pro Dynamic Notch (Nusa Living Notch)
+# Dimensi MacBook Pro Dynamic Notch — Geds N&D (Notch & Dock)
 # =============================================================================
 COMPACT_W, COMPACT_H = 268.0, 32.0          # Idle / Compact Notch (anti-clipping baterai 100% di HiDPI)
 COMPACT_MUSIC_W, COMPACT_MUSIC_H = 324.0, 34.0  # Compact saat musik berputar (Dynamic Island)
@@ -107,10 +107,12 @@ def get_theme(theme_key: str) -> dict:
 FONT_FAMILY = "'SF Pro Display', 'SF Pro Text', 'Segoe UI Variable', 'Segoe UI', sans-serif"
 UI_FONT = "Segoe UI"
 
-# Jalur Konfigurasi Terpadu
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-NUSA_CONFIG_FILE = os.path.join(BASE_DIR, "nusa_config.json")
+# Jalur Konfigurasi Terpadu (Root Workspace)
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GEDS_CONFIG_FILE = os.path.join(BASE_DIR, "geds_config.json")
+LEGACY_NUSA_CONFIG_FILE = os.path.join(BASE_DIR, "nusa_config.json")
 LEGACY_DOCK_CONFIG_FILE = os.path.join(BASE_DIR, "dock_config.json")
+NUSA_CONFIG_FILE = GEDS_CONFIG_FILE  # Alias kompatibilitas mundur
 
 # Win32 Virtual Key Codes
 if IS_WINDOWS:

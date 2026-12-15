@@ -1,12 +1,12 @@
 """
-Nusa macOS Sequoia Control Center Flyout
-========================================
+Geds N&D (Notch & Dock) — Control Center Flyout
+================================================
 Panel Pusat Kontrol bergaya Bento Grid kaca khas macOS Sequoia/Sonoma:
 - Konektivitas: Wi-Fi (SSID real-time via native wlanapi) & Bluetooth.
 - Display Brightness Slider: Kontrol langsung kecerahan layar laptop via \\\\.\\LCD IOCTL.
 - Sound Volume Slider: Kontrol langsung Master Volume & Mute via CoreAudio COM.
 - Now Playing Card: Tersinkronisasi dengan MediaWorker (Album Art + Play/Pause/Next).
-- Quick Actions: Screenshot, Lock PC, Windows Quick Settings, Pengaturan Nusa.
+- Quick Actions: Screenshot, Lock PC, Windows Quick Settings, Pengaturan Geds N&D.
 """
 
 import os
@@ -21,9 +21,9 @@ from PyQt6.QtWidgets import (
     QFrame, QGraphicsDropShadowEffect
 )
 
-from config import IS_WINDOWS, FONT_FAMILY, UI_FONT, get_theme
+from core.config import IS_WINDOWS, FONT_FAMILY, UI_FONT, get_theme
 from widgets import AppleAlbumArtWidget, MediaIconButton, MacCapsuleSlider
-from system_api import (
+from core.system_api import (
     SystemAudioController,
     SystemBrightnessController,
     get_battery_details,
@@ -193,7 +193,7 @@ class ControlCenterPopup(QWidget):
         self.tile_win_qs.set_badge_glyph("≡")
         self.tile_win_qs.clicked.connect(self._open_native_qs)
 
-        self.tile_cfg = _BentoTileButton("Setelan", "Nusa macOS", active_blue=False)
+        self.tile_cfg = _BentoTileButton("Setelan", "Geds N&D", active_blue=False)
         self.tile_cfg.set_badge_glyph("⚙")
         self.tile_cfg.clicked.connect(self._open_settings)
 

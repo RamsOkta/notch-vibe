@@ -1,6 +1,6 @@
 """
-Nusa-Lite Living Search (macOS Sequoia Spotlight Style) untuk Windows
-=====================================================================
+Geds N&D (Notch & Dock) — Living Spotlight Search
+=================================================
 Antarmuka pencarian cepat autentik macOS Spotlight / Raycast:
 - Desain kaca buram dinamis mengikuti tema (Dark Glass / Frosted Light / OLED Black).
 - Split View khas macOS: Kolom hasil kiri & Panel Preview Detail kanan.
@@ -33,7 +33,7 @@ from PyQt6.QtWidgets import (
     QGraphicsDropShadowEffect, QFrame
 )
 
-from config import FONT_FAMILY, UI_FONT, IS_WINDOWS, get_theme
+from core.config import FONT_FAMILY, UI_FONT, IS_WINDOWS, get_theme
 
 if IS_WINDOWS:
     user32 = ctypes.windll.user32

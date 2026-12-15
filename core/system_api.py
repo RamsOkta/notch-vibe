@@ -1,6 +1,6 @@
 """
-Nusa Native Win32 System Engine & Adaptive Performance Core
-===========================================================
+Geds N&D (Notch & Dock) — Native Win32 System Engine & Adaptive Performance Core
+=================================================================================
 Mesin sistem murni Win32/ctypes tanpa dependensi pihak ketiga berat:
 - Adaptive Performance Profile: Otomatis menyesuaikan FPS, interval polling, & efek
   agar mulus di laptop spek ringan (4GB/8GB, dual-core) hingga layar 144Hz.
@@ -10,7 +10,7 @@ Mesin sistem murni Win32/ctypes tanpa dependensi pihak ketiga berat:
 - Recycle Bin Manager (deteksi isi kosong/penuh, Empty Trash, Drag-to-Trash).
 - DWM-Cloak Aware Window Manager (bebas ghost UWP apps, mendukung multi-window).
 - Native Wi-Fi SSID Detector (wlanapi.dll, tanpa subprocess).
-- Unified Config Manager (migrasi otomatis dari dock_config.json ke nusa_config.json).
+- Unified Config Manager (geds_config.json + migrasi otomatis konfigurasi lama).
 """
 
 import os
@@ -20,9 +20,11 @@ import uuid
 import ctypes
 from ctypes import wintypes
 
-from config import (
+from core.config import (
     IS_WINDOWS,
-    NUSA_CONFIG_FILE,
+    BASE_DIR,
+    GEDS_CONFIG_FILE,
+    LEGACY_NUSA_CONFIG_FILE,
     LEGACY_DOCK_CONFIG_FILE,
     DOCK_BASE_ICON_SIZE,
 )
@@ -1156,7 +1158,7 @@ class WindowsTaskbarController:
       dan Taskbar Windows TIDAK PERNAH bocor muncul kembali di belakang Dock!
     - Mendukung 'MacBook Bezel Mode' (menahan batas atas WorkArea 36px agar tab browser yang
       di-maximize otomatis berada tepat di bawah Notch!).
-    - Menyimpan & memulihkan 100% state asli pengguna saat Nusa ditutup.
+    - Menyimpan & memulihkan 100% state asli pengguna saat Geds N&D ditutup.
     """
 
     ABM_GETSTATE = 0x00000004
@@ -1418,8 +1420,13 @@ def is_autostart_enabled() -> bool:
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ) as key:
-            winreg.QueryValueEx(key, "NusaMacOS")
-            return True
+            for val_name in ("GedsND_NotchAndDock", "NusaMacOS"):
+                try:
+                    winreg.QueryValueEx(key, val_name)
+                    return True
+                except FileNotFoundError:
+                    pass
+            return False
     except Exception:
         return False
 
@@ -1429,18 +1436,22 @@ def set_autostart_enabled(enabled: bool) -> bool:
         return False
     try:
         import winreg
-        main_py = os.path.join(os.path.dirname(os.path.abspath(__file__)), "main.py")
+        main_py = os.path.join(BASE_DIR, "main.py")
         pythonw = sys.executable.replace("python.exe", "pythonw.exe")
         if not os.path.exists(pythonw):
             pythonw = sys.executable
         cmd = f'"{pythonw}" "{main_py}"'
 
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE) as key:
+            try:
+                winreg.DeleteValue(key, "NusaMacOS")
+            except FileNotFoundError:
+                pass
             if enabled:
-                winreg.SetValueEx(key, "NusaMacOS", 0, winreg.REG_SZ, cmd)
+                winreg.SetValueEx(key, "GedsND_NotchAndDock", 0, winreg.REG_SZ, cmd)
             else:
                 try:
-                    winreg.DeleteValue(key, "NusaMacOS")
+                    winreg.DeleteValue(key, "GedsND_NotchAndDock")
                 except FileNotFoundError:
                     pass
         return True
@@ -1956,10 +1967,10 @@ def scan_local_ai_usage() -> list[dict]:
 
 
 # =============================================================================
-# 8. Unified Nusa Configuration Manager
+# 8. Unified Geds N&D Configuration Manager
 # =============================================================================
 
-DEFAULT_NUSA_CONFIG = {
+DEFAULT_GEDS_CONFIG = {
     "theme": "dark_glass",                  # 'dark_glass', 'light_glass', 'oled_black'
     "performance_mode": "auto",             # 'auto', 'battery', 'ultra'
     "monitor_index": 0,                     # 0 = Primary monitor
@@ -1990,7 +2001,7 @@ DEFAULT_NUSA_CONFIG = {
         "ambient_album_glow": True,         # Dynamic Apple Music glow
         "live_audio_spectrum": True,        # Spektrum audio real-time via CoreAudio Peak Meter
         "dev_api_enabled": False,           # Local Developer HTTP API 127.0.0.1:9999
-        "dev_api_token": "nusa-local-dev",
+        "dev_api_token": "geds-local-dev",
         "timer_mascot": "orb",              # 'orb', 'cat', 'rocket', 'spark'
         "notes": "",
         "reminders": [],
@@ -2049,19 +2060,26 @@ def _deep_merge(base: dict, override: dict) -> dict:
     return result
 
 
-def load_nusa_config() -> dict:
-    """Memuat nusa_config.json dengan migrasi otomatis dari dock_config.json lama."""
-    cfg = json.loads(json.dumps(DEFAULT_NUSA_CONFIG))
+def load_config() -> dict:
+    """Memuat geds_config.json dengan migrasi otomatis dari nusa_config.json / dock_config.json lama."""
+    cfg = json.loads(json.dumps(DEFAULT_GEDS_CONFIG))
 
-    if os.path.exists(NUSA_CONFIG_FILE):
+    if os.path.exists(GEDS_CONFIG_FILE):
         try:
-            with open(NUSA_CONFIG_FILE, "r", encoding="utf-8") as f:
+            with open(GEDS_CONFIG_FILE, "r", encoding="utf-8") as f:
                 saved = json.load(f)
             cfg = _deep_merge(cfg, saved)
         except Exception as e:
-            print(f"[NusaConfig] Gagal baca nusa_config.json: {e}")
+            print(f"[GedsConfig] Gagal baca geds_config.json: {e}")
+    elif os.path.exists(LEGACY_NUSA_CONFIG_FILE):
+        try:
+            with open(LEGACY_NUSA_CONFIG_FILE, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+            cfg = _deep_merge(cfg, saved)
+            save_config(cfg)
+        except Exception as e:
+            print(f"[GedsConfig] Migrasi nusa_config.json: {e}")
     elif os.path.exists(LEGACY_DOCK_CONFIG_FILE):
-        # Migrasi mulus dari dock_config.json lama agar pin aplikasi user tidak hilang!
         try:
             with open(LEGACY_DOCK_CONFIG_FILE, "r", encoding="utf-8") as f:
                 old = json.load(f)
@@ -2071,7 +2089,6 @@ def load_nusa_config() -> dict:
             dock["magnification"] = bool(old.get("magnification", True))
             dock["show_running_apps"] = bool(old.get("show_running_apps", True))
             dock["base_size"] = float(old.get("base_size", DOCK_BASE_ICON_SIZE))
-            # Filter explorer karena Finder sudah jadi ikon khusus paling kiri Dock macOS
             raw_items = [
                 it for it in old.get("items", [])
                 if it.get("type") == "app" and it.get("match_exe", "").lower() != "explorer.exe"
@@ -2079,11 +2096,11 @@ def load_nusa_config() -> dict:
             if raw_items:
                 dock["items"] = raw_items
         except Exception as e:
-            print(f"[NusaConfig] Migrasi dock_config.json: {e}")
+            print(f"[GedsConfig] Migrasi dock_config.json: {e}")
 
     if not cfg["dock"].get("items"):
         cfg["dock"]["items"] = find_default_pinned_apps()
-        save_nusa_config(cfg)
+        save_config(cfg)
     else:
         for it in cfg["dock"]["items"]:
             if it.get("type") == "app" and not it.get("match_exe") and it.get("path"):
@@ -2094,10 +2111,9 @@ def load_nusa_config() -> dict:
     return cfg
 
 
-def save_nusa_config(cfg: dict):
-    """Menyimpan konfigurasi terpadu ke nusa_config.json."""
+def save_config(cfg: dict):
+    """Menyimpan konfigurasi terpadu ke geds_config.json."""
     try:
-        # Pastikan hanya properti bersih yang tersimpan di items
         clean_cfg = json.loads(json.dumps(cfg))
         clean_items = []
         for it in clean_cfg.get("dock", {}).get("items", []):
@@ -2111,7 +2127,13 @@ def save_nusa_config(cfg: dict):
                 })
         clean_cfg["dock"]["items"] = clean_items
 
-        with open(NUSA_CONFIG_FILE, "w", encoding="utf-8") as f:
+        with open(GEDS_CONFIG_FILE, "w", encoding="utf-8") as f:
             json.dump(clean_cfg, f, indent=2, ensure_ascii=False)
     except Exception as e:
-        print(f"[NusaConfig] Gagal simpan konfigurasi: {e}")
+        print(f"[GedsConfig] Gagal simpan konfigurasi: {e}")
+
+
+# Alias kompatibilitas mundur
+DEFAULT_NUSA_CONFIG = DEFAULT_GEDS_CONFIG
+load_nusa_config = load_config
+save_nusa_config = save_config

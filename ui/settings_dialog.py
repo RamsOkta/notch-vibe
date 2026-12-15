@@ -1,7 +1,7 @@
 """
-Nusa macOS System Settings (Ventura / Sonoma / Sequoia Sidebar Edition)
-======================================================================
-Antarmuka pengaturan terpadu untuk seluruh ekosistem Nusa macOS:
+Geds N&D (Notch & Dock) — System Settings
+=========================================
+Antarmuka pengaturan terpadu untuk seluruh ekosistem Geds N&D (Notch & Dock):
 - Sidebar kiri bergaya macOS System Settings + kartu grup kanan.
 - Apple-style Pill Switch (toggle bulat khas macOS) bukan checkbox kotak kaku.
 - 4 Kategori lengkap:
@@ -23,8 +23,8 @@ from PyQt6.QtWidgets import (
     QComboBox, QApplication, QScrollArea
 )
 
-from config import FONT_FAMILY, UI_FONT, MACOS_THEMES
-from system_api import (
+from core.config import FONT_FAMILY, UI_FONT, MACOS_THEMES
+from core.system_api import (
     detect_hardware_specs,
     find_default_pinned_apps,
     is_autostart_enabled,
@@ -126,15 +126,15 @@ def _make_group_card(rows: list[QWidget]) -> QFrame:
     return card
 
 
-class NusaSettingsDialog(QDialog):
-    """Jendela Pengaturan Terpadu bergaya macOS Sequoia System Settings."""
+class GedsSettingsDialog(QDialog):
+    """Jendela Pengaturan Terpadu bergaya macOS Sequoia System Settings — Geds N&D."""
 
     config_saved = pyqtSignal(dict)
     settings_saved = pyqtSignal(dict)  # Alias kompatibilitas mundur
 
     def __init__(self, current_config: dict, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Pengaturan Nusa macOS")
+        self.setWindowTitle("Pengaturan Geds N&D (Notch & Dock)")
         self.setFixedSize(720, 584)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
 
@@ -259,7 +259,7 @@ class NusaSettingsDialog(QDialog):
         # Header Brand ala macOS
         brand_row = QHBoxLayout()
         brand_row.setContentsMargins(16, 0, 16, 6)
-        brand_lbl = QLabel("Nusa macOS")
+        brand_lbl = QLabel("Geds N&D")
         brand_lbl.setFont(QFont(UI_FONT, 13, QFont.Weight.Bold))
         brand_lbl.setStyleSheet("color: #FFFFFF; background: transparent;")
         brand_row.addWidget(brand_lbl)
@@ -554,7 +554,7 @@ class NusaSettingsDialog(QDialog):
             _make_setting_row("Tema Kaca macOS", "Berlaku serentak untuk Dock, Spotlight Search, Control Center, & Stack.", self.cmb_theme),
             _make_setting_row("Profil Performa Laptop", "Menyesuaikan FPS animasi & interval pemindaian agar mulus di spek apa pun.", self.cmb_perf),
             _make_setting_row("Target Monitor (Multi-Display)", "Pilih monitor tempat Dock dan Notch ditampilkan.", self.cmb_monitor),
-            _make_setting_row("Jalankan Otomatis Saat Windows Nyala", "Otomatis memulai Nusa macOS ketika masuk ke Windows.", self.sw_autostart),
+            _make_setting_row("Jalankan Otomatis Saat Windows Nyala", "Otomatis memulai Geds N&D (Notch & Dock) ketika masuk ke Windows.", self.sw_autostart),
         ])
         lay.addWidget(card)
         lay.addStretch()
@@ -757,5 +757,6 @@ class NusaSettingsDialog(QDialog):
         self.accept()
 
 
-# Alias kompatibilitas
-DockSettingsDialog = NusaSettingsDialog
+# Alias kompatibilitas mundur
+NusaSettingsDialog = GedsSettingsDialog
+DockSettingsDialog = GedsSettingsDialog

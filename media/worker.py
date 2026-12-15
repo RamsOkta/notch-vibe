@@ -4,7 +4,7 @@ import threading
 import subprocess
 from PyQt6.QtCore import QObject, pyqtSignal
 
-from config import (
+from core.config import (
     IS_WINDOWS,
     VK_MEDIA_NEXT_TRACK,
     VK_MEDIA_PREV_TRACK,

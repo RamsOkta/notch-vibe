@@ -11,7 +11,7 @@ class VinylDiscWidget(QWidget):
         self.setFixedSize(46, 46)
         self.is_playing = False
         self.angle = 0.0
-        self.title_seed = "Nusa"
+        self.title_seed = "Geds N&D"
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._rotate)
         self._timer.start(40)

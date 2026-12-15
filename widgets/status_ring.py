@@ -89,7 +89,7 @@ class StatusRingWidget(QWidget):
             ring_color = QColor(251, 191, 36)   # Amber
             bg_color = QColor(251, 191, 36, 50)
         else:
-            ring_color = QColor(51, 224, 122)   # Hijau normal Nusa
+            ring_color = QColor(51, 224, 122)   # Hijau normal Geds N&D
             bg_color = QColor(51, 224, 122, 50)
 
         # 1. Lingkaran Dasar (Background Track)
