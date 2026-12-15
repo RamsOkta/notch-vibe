@@ -22,6 +22,7 @@ import time
 import json
 import uuid
 import threading
+import subprocess
 import ctypes
 from ctypes import wintypes
 
@@ -2114,15 +2115,82 @@ def try_evaluate_math(expr: str) -> str | None:
         return None
 
 
+def score_search_match(query: str, name: str, category: str = "", extra: str = "") -> int | None:
+    """Memberi skor kecocokan cerdas (exact, prefix, akronim/kata, substring, multi-token, & subsequence)."""
+    q = (query or "").strip().lower()
+    if not q:
+        return 3
+    nl = (name or "").lower()
+    if not nl:
+        return None
+    if nl == q:
+        return 0
+    if nl.startswith(q):
+        return 1
+    words = [w for w in nl.replace("-", " ").replace("_", " ").replace(".", " ").split() if w]
+    acronym = "".join(w[0] for w in words if w)
+    if any(w.startswith(q) for w in words):
+        return 2
+    if len(q) >= 2 and q.isalnum() and q in acronym:
+        return 2
+    if q in nl:
+        return 3
+    tokens = q.split()
+    if len(tokens) > 1 and all((tok in nl or (len(tok) >= 2 and tok in acronym)) for tok in tokens):
+        return 4
+    hay = f"{nl} {(category or '').lower()} {(extra or '').lower()}"
+    if all((tok in hay or (len(tok) >= 2 and tok in acronym)) for tok in tokens):
+        return 5
+    # Compact check tanpa spasi (mis. "gedsnd" atau "taskmgr")
+    compact_q = q.replace(" ", "")
+    if len(compact_q) >= 3 and compact_q in nl.replace(" ", "").replace("-", "").replace("_", ""):
+        return 4
+    return None
+
+
+def launch_catalog_item(path: str, reveal: bool = False) -> bool:
+    """Membuka aplikasi (Win32 / .lnk / UWP shell:AppsFolder), file, folder, URL, atau perintah terminal."""
+    if not path:
+        return False
+    try:
+        if path.startswith("appsfolder:"):
+            app_id = path[11:]
+            subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{app_id}"])
+            return True
+        if path.startswith("run_cmd:"):
+            cmd = path[8:].strip()
+            if IS_WINDOWS:
+                subprocess.Popen(["powershell.exe", "-NoExit", "-Command", cmd])
+            else:
+                subprocess.Popen(cmd, shell=True)
+            return True
+        if reveal and os.path.exists(path):
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+            return True
+        os.startfile(path)
+        return True
+    except Exception:
+        try:
+            subprocess.Popen(path, shell=True)
+            return True
+        except Exception:
+            return False
+
+
 class SharedAppCatalog:
     """
-    Pengindeks Aplikasi & Perintah Windows Terpadu (1 background scan untuk Spotlight & Command Palette).
+    Pengindeks Aplikasi & File Windows Terpadu (2-Fase Background Scan untuk Spotlight & Command Palette):
+    - Fase 1 (<200ms): Start Menu, Desktop, Registry App Paths, %LocalAppData%\\Programs, Recent & User Top-Level.
+    - Fase 2 (Daemon): Microsoft Store / UWP Apps (shell:AppsFolder) + File/Folder User Libraries & Drive D:/E:.
     """
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._discovered_items: list[dict] = []
+        self._discovered_apps: list[dict] = []
+        self._discovered_files: list[dict] = []
         self._started = False
+        self._scanning = False
+        self._last_scan_ts = 0.0
 
     @staticmethod
     def get_builtin_commands() -> list[dict]:
@@ -2243,39 +2311,52 @@ class SharedAppCatalog:
         if self._started:
             return
         self._started = True
+        self._scanning = True
         threading.Thread(target=self._scan_worker, daemon=True).start()
 
-    def _scan_worker(self):
+    def refresh_if_stale_async(self, max_age_sec: float = 90.0):
+        self.ensure_indexed_async()
+        if not self._scanning and self._last_scan_ts > 0 and (time.monotonic() - self._last_scan_ts) >= max_age_sec:
+            self._scanning = True
+            threading.Thread(target=self._scan_worker, daemon=True).start()
+
+    @staticmethod
+    def _clean_app_name(raw_name: str) -> str:
+        return raw_name.replace("-", " ").strip()
+
+    @staticmethod
+    def _is_ignored_app(lower_name: str) -> bool:
+        return (
+            not lower_name
+            or "uninstall" in lower_name
+            or lower_name in ("help", "readme", "documentation", "release notes")
+            or lower_name.startswith(("unins", "setup", "update "))
+        )
+
+    def _scan_phase1_fast(self, seen_names: set[str]) -> tuple[list[dict], list[dict]]:
+        apps: list[dict] = []
+        files: list[dict] = []
+
+        # 1. Start Menu & Desktop Shortcuts
         scan_folders = [
             r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs",
             os.path.expanduser(r"~\AppData\Roaming\Microsoft\Windows\Start Menu\Programs"),
             os.path.expanduser(r"~\Desktop"),
         ]
-        discovered = []
-        builtins = self.get_builtin_commands()
-        seen_names = {it["name"].lower() for it in builtins}
-
         for folder in scan_folders:
             if not os.path.exists(folder):
                 continue
             try:
-                for root, _, files in os.walk(folder):
-                    for f in files:
-                        fl = f.lower()
-                        if fl.endswith((".lnk", ".url", ".exe")):
-                            name = os.path.splitext(f)[0]
-                            clean_name = name.replace("-", " ").strip()
-                            lower_name = clean_name.lower()
-                            if (
-                                not clean_name
-                                or lower_name in seen_names
-                                or "uninstall" in lower_name
-                                or lower_name == "help"
-                            ):
+                for root, _, fnames in os.walk(folder):
+                    for f in fnames:
+                        if f.lower().endswith((".lnk", ".url", ".exe")):
+                            clean_name = self._clean_app_name(os.path.splitext(f)[0])
+                            ln = clean_name.lower()
+                            if ln in seen_names or self._is_ignored_app(ln):
                                 continue
-                            seen_names.add(lower_name)
+                            seen_names.add(ln)
                             full_path = os.path.join(root, f)
-                            discovered.append({
+                            apps.append({
                                 "name": clean_name,
                                 "path": full_path,
                                 "type": "lnk",
@@ -2285,17 +2366,283 @@ class SharedAppCatalog:
             except Exception:
                 pass
 
-        with self._lock:
-            self._discovered_items = discovered
+        # 2. Windows Registry App Paths & %LocalAppData%\Programs
+        if IS_WINDOWS:
+            try:
+                import winreg
+                for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                    try:
+                        with winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths") as key:
+                            idx = 0
+                            while True:
+                                try:
+                                    sub = winreg.EnumKey(key, idx)
+                                    idx += 1
+                                except OSError:
+                                    break
+                                try:
+                                    with winreg.OpenKey(key, sub) as sk:
+                                        val, _ = winreg.QueryValueEx(sk, "")
+                                    exe_path = str(val).strip().strip('"')
+                                    if exe_path and os.path.exists(exe_path):
+                                        app_name = self._clean_app_name(os.path.splitext(sub)[0]).title()
+                                        ln = app_name.lower()
+                                        if ln not in seen_names and not self._is_ignored_app(ln):
+                                            seen_names.add(ln)
+                                            apps.append({
+                                                "name": app_name,
+                                                "path": exe_path,
+                                                "type": "app",
+                                                "category": "Aplikasi",
+                                                "desc": exe_path,
+                                            })
+                                except Exception:
+                                    pass
+                    except OSError:
+                        pass
+            except Exception:
+                pass
+
+            local_progs = os.path.expanduser(r"~\AppData\Local\Programs")
+            if os.path.isdir(local_progs):
+                try:
+                    with os.scandir(local_progs) as entries:
+                        for ent in entries:
+                            if ent.is_dir():
+                                try:
+                                    with os.scandir(ent.path) as sub_ents:
+                                        for se in sub_ents:
+                                            if se.is_file() and se.name.lower().endswith(".exe"):
+                                                cname = self._clean_app_name(os.path.splitext(se.name)[0])
+                                                ln = cname.lower()
+                                                if ln not in seen_names and not self._is_ignored_app(ln):
+                                                    seen_names.add(ln)
+                                                    apps.append({
+                                                        "name": cname,
+                                                        "path": se.path,
+                                                        "type": "app",
+                                                        "category": "Aplikasi",
+                                                        "desc": se.path,
+                                                    })
+                                except Exception:
+                                    pass
+                except Exception:
+                    pass
+
+        # 3. Quick User Libraries (depth <= 2) + Windows Recent
+        seen_paths: set[str] = set()
+        recent_dir = os.path.expanduser(r"~\AppData\Roaming\Microsoft\Windows\Recent")
+        if os.path.isdir(recent_dir):
+            try:
+                rec_list = []
+                with os.scandir(recent_dir) as it:
+                    for e in it:
+                        if e.name.lower().endswith(".lnk") and not e.name.startswith("."):
+                            try:
+                                rec_list.append((e.stat().st_mtime, e.name[:-4], e.path))
+                            except OSError:
+                                pass
+                rec_list.sort(key=lambda x: x[0], reverse=True)
+                for _, rname, rpath in rec_list[:100]:
+                    lp = rpath.lower()
+                    if lp not in seen_paths:
+                        seen_paths.add(lp)
+                        files.append({"name": rname, "path": rpath, "type": "file", "category": "Recent", "desc": rpath})
+            except Exception:
+                pass
+
+        self._collect_files_and_folders(
+            [os.path.expanduser(r"~\\" + d) for d in ("Desktop", "Downloads", "Documents", "Pictures", "Videos", "Music")],
+            max_depth=2,
+            limit=1200,
+            seen_paths=seen_paths,
+            out_files=files,
+        )
+        return apps, files
+
+    @staticmethod
+    def _collect_files_and_folders(
+        roots: list[str],
+        max_depth: int,
+        limit: int,
+        seen_paths: set[str],
+        out_files: list[dict],
+    ):
+        skip_dirs = {
+            ".git", "node_modules", "__pycache__", ".venv", "venv", "appdata",
+            "$recycle.bin", "system volume information", "windows",
+            "program files", "program files (x86)", "programdata", "recovery",
+        }
+        collected: list[tuple[float, dict]] = []
+        for rt in roots:
+            if not rt or not os.path.isdir(rt):
+                continue
+            norm_rt = os.path.normpath(rt)
+            base_depth = norm_rt.rstrip("\\").count("\\")
+            try:
+                for dirpath, dirnames, filenames in os.walk(norm_rt):
+                    depth = dirpath.rstrip("\\").count("\\") - base_depth
+                    filtered_dirs = []
+                    for dn in dirnames:
+                        if dn.startswith(".") or dn.lower() in skip_dirs:
+                            continue
+                        filtered_dirs.append(dn)
+                        full_d = os.path.join(dirpath, dn)
+                        lp = full_d.lower()
+                        if lp not in seen_paths:
+                            seen_paths.add(lp)
+                            collected.append((0.0, {
+                                "name": dn,
+                                "path": full_d,
+                                "type": "folder",
+                                "category": "Folder",
+                                "desc": full_d,
+                            }))
+                    dirnames[:] = [] if depth >= max_depth else filtered_dirs
+                    for fn in filenames:
+                        if fn.startswith(".") or fn.lower() in ("desktop.ini", "thumbs.db"):
+                            continue
+                        full_f = os.path.join(dirpath, fn)
+                        lp = full_f.lower()
+                        if lp not in seen_paths:
+                            seen_paths.add(lp)
+                            try:
+                                mtime = os.stat(full_f).st_mtime
+                            except OSError:
+                                mtime = 0.0
+                            collected.append((mtime, {
+                                "name": fn,
+                                "path": full_f,
+                                "type": "file",
+                                "category": "File",
+                                "desc": full_f,
+                            }))
+                    if len(out_files) + len(collected) >= limit:
+                        break
+            except Exception:
+                pass
+            if len(out_files) + len(collected) >= limit:
+                break
+
+        collected.sort(key=lambda x: x[0], reverse=True)
+        for _, item in collected[:max(0, limit - len(out_files))]:
+            out_files.append(item)
+
+    def _scan_worker(self):
+        try:
+            builtins = self.get_builtin_commands()
+            seen_names = {it["name"].lower() for it in builtins}
+
+            # --- FASE 1: Indeks Cepat (<200ms) ---
+            fast_apps, fast_files = self._scan_phase1_fast(seen_names)
+            with self._lock:
+                self._discovered_apps = list(fast_apps)
+                self._discovered_files = list(fast_files)
+
+            # --- FASE 2: Store Apps (Get-StartApps) & Deep File/Folder Index ---
+            full_apps = list(fast_apps)
+            if IS_WINDOWS:
+                try:
+                    cflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+                    res = subprocess.run(
+                        ["powershell", "-NoProfile", "-Command", "Get-StartApps | ConvertTo-Json -Compress"],
+                        capture_output=True, text=True, timeout=8, creationflags=cflags,
+                    )
+                    if res.returncode == 0 and res.stdout.strip():
+                        parsed = json.loads(res.stdout)
+                        if isinstance(parsed, dict):
+                            parsed = [parsed]
+                        for row in parsed:
+                            aname = str(row.get("Name", "")).strip()
+                            appid = str(row.get("AppID", "")).strip()
+                            ln = aname.lower()
+                            if not aname or not appid or ln in seen_names or self._is_ignored_app(ln):
+                                continue
+                            seen_names.add(ln)
+                            full_apps.append({
+                                "name": aname,
+                                "path": f"appsfolder:{appid}",
+                                "type": "uwp",
+                                "category": "Store App",
+                                "desc": appid,
+                            })
+                except Exception:
+                    pass
+
+            deep_files = list(fast_files)
+            seen_paths = {it["path"].lower() for it in deep_files}
+            deep_roots = [os.path.expanduser(r"~\\" + d) for d in ("Desktop", "Downloads", "Documents", "Pictures", "Videos", "Music")]
+            try:
+                cwd = os.getcwd()
+                if cwd and cwd not in deep_roots:
+                    deep_roots.append(cwd)
+            except Exception:
+                pass
+            for drv in ("D:\\", "E:\\", "F:\\"):
+                if os.path.isdir(drv):
+                    deep_roots.append(drv)
+
+            self._collect_files_and_folders(
+                deep_roots,
+                max_depth=3,
+                limit=5500,
+                seen_paths=seen_paths,
+                out_files=deep_files,
+            )
+
+            with self._lock:
+                self._discovered_apps = full_apps
+                self._discovered_files = deep_files
+                self._last_scan_ts = time.monotonic()
+        finally:
+            self._scanning = False
 
     def get_items(self) -> list[dict]:
         from core.i18n import tr
         self.ensure_indexed_async()
         builtins = self.get_builtin_commands()
         app_cat = tr("spot_app")
+        uwp_cat = tr("spot_uwp")
         with self._lock:
-            disc = [{**it, "category": app_cat} for it in self._discovered_items]
+            disc = [
+                {**it, "category": (uwp_cat if it.get("type") == "uwp" else app_cat)}
+                for it in self._discovered_apps
+            ]
         return builtins + disc
+
+    def get_files(self, limit: int | None = None) -> list[dict]:
+        from core.i18n import tr
+        self.ensure_indexed_async()
+        file_cat = tr("spot_file")
+        folder_cat = tr("spot_folder")
+        with self._lock:
+            src = self._discovered_files[:limit] if limit else self._discovered_files
+            return [
+                {**it, "category": (folder_cat if it.get("type") == "folder" else file_cat)}
+                for it in src
+            ]
+
+    def search(self, query: str, include_files: bool = True, limit: int = 36) -> list[dict]:
+        apps = self.get_items()
+        q = (query or "").strip()
+        if not q:
+            return apps[:limit]
+
+        scored: list[tuple[int, int, int, dict]] = []
+        for idx, item in enumerate(apps):
+            sc = score_search_match(q, item.get("name", ""), item.get("category", ""), item.get("path", ""))
+            if sc is not None:
+                scored.append((sc, 0, len(item.get("name", "")), item))
+
+        if include_files:
+            for item in self.get_files():
+                sc = score_search_match(q, item.get("name", ""), item.get("category", ""), item.get("path", ""))
+                if sc is not None:
+                    type_rank = 1 if item.get("type") == "folder" else 2
+                    scored.append((sc, type_rank, len(item.get("name", "")), item))
+
+        scored.sort(key=lambda x: (x[0], x[1], x[2]))
+        return [x[3] for x in scored[:limit]]
 
 
 APP_CATALOG = SharedAppCatalog()

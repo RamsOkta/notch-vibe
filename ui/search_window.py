@@ -30,7 +30,15 @@ from PyQt6.QtWidgets import (
 )
 
 from core.config import FONT_FAMILY, UI_FONT, IS_WINDOWS, get_theme
-from core.system_api import APP_CATALOG, try_evaluate_math, URL_PATTERN, execute_system_action
+from core.system_api import (
+    APP_CATALOG,
+    try_evaluate_math,
+    URL_PATTERN,
+    execute_system_action,
+    WindowManagerWin32,
+    score_search_match,
+    launch_catalog_item,
+)
 from core.i18n import tr
 
 # ctypes masih dipakai secara lokal oleh Windows API bila dibutuhkan
@@ -64,6 +72,8 @@ class LivingSearch(QWidget):
 
         self.icon_provider = QFileIconProvider()
         self._icon_cache: dict[str, QPixmap] = {}
+        self._win_manager = WindowManagerWin32()
+        self._running_windows: list[dict] = []
 
         self.setFixedSize(712, 448)
 
@@ -104,6 +114,7 @@ class LivingSearch(QWidget):
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText(tr("spotlight_placeholder"))
         self.search_input.textChanged.connect(self._on_search_text_changed)
+        self.search_input.returnPressed.connect(self._launch_current_item)
         header_layout.addWidget(self.search_input, stretch=1)
 
         self.esc_badge = QLabel("esc")
@@ -333,9 +344,30 @@ class LivingSearch(QWidget):
             y = geom.y() + int(geom.height() * 0.17)
             self.move(x, y)
 
+        APP_CATALOG.refresh_if_stale_async()
+        self._running_windows = []
+        if IS_WINDOWS:
+            try:
+                running = self._win_manager.scan_running_apps(os.getpid())
+                for exe_name, data in running.items():
+                    for w in data.get("windows", []):
+                        title = w.get("title", "")
+                        hwnd = w.get("hwnd", 0)
+                        if hwnd and title:
+                            self._running_windows.append({
+                                "name": title,
+                                "path": str(hwnd),
+                                "type": "hwnd",
+                                "category": tr("spot_running", exe=exe_name),
+                                "desc": exe_name,
+                            })
+            except Exception:
+                pass
+
         self._opened_time = time.time()
         self.search_input.clear()
-        self._populate_results(APP_CATALOG.get_items()[:12])
+        default_items = self._running_windows[:4] + APP_CATALOG.get_items()[:10] + APP_CATALOG.get_files(limit=6)
+        self._populate_results(default_items[:15])
         self.show()
         self.raise_()
         self.activateWindow()
@@ -351,10 +383,32 @@ class LivingSearch(QWidget):
         raw = text.strip()
         query = raw.lower()
         if not query:
-            self._populate_results(APP_CATALOG.get_items()[:12])
+            default_items = self._running_windows[:4] + APP_CATALOG.get_items()[:10] + APP_CATALOG.get_files(limit=6)
+            self._populate_results(default_items[:15])
             return
 
         results = []
+
+        # 0. Perintah Terminal Langsung (> perintah) & Path Lokal Langsung
+        if raw.startswith(">") and len(raw) > 1:
+            cmd = raw[1:].strip()
+            results.append({
+                "name": tr("spot_run_cmd", cmd=cmd),
+                "path": f"run_cmd:{cmd}",
+                "type": "shell",
+                "category": "PowerShell",
+                "desc": tr("spot_run_cmd_desc"),
+            })
+        expanded_raw = os.path.expanduser(raw)
+        if (":" in expanded_raw or expanded_raw.startswith(("\\\\", "/"))) and os.path.exists(expanded_raw):
+            is_d = os.path.isdir(expanded_raw)
+            results.append({
+                "name": tr("spot_open_path", path=os.path.basename(expanded_raw) or expanded_raw),
+                "path": os.path.abspath(expanded_raw),
+                "type": "folder" if is_d else "file",
+                "category": tr("spot_folder" if is_d else "spot_file"),
+                "desc": tr("spot_path_desc") + f"\n{expanded_raw}",
+            })
 
         # 1. Kalkulator Instan macOS Spotlight
         calc_res = try_evaluate_math(raw)
@@ -378,28 +432,28 @@ class LivingSearch(QWidget):
                 "desc": url,
             })
 
-        # 3. Pencarian Indeks Aplikasi & Perintah
-        matches = []
-        for item in APP_CATALOG.get_items():
-            name_lower = item["name"].lower()
-            category_lower = item.get("category", "").lower()
-            if query in name_lower:
-                score = 0 if name_lower.startswith(query) else 1
-                matches.append((score, item))
-            elif query in category_lower:
-                matches.append((2, item))
+        # 3. Jendela Aplikasi yang Sedang Berjalan
+        win_matches = []
+        for w in self._running_windows:
+            sc = score_search_match(raw, w["name"], w["category"], w.get("desc", ""))
+            if sc is not None:
+                win_matches.append((sc, w))
+        win_matches.sort(key=lambda x: x[0])
+        results.extend([w for _, w in win_matches[:6]])
 
-        matches.sort(key=lambda x: (x[0], len(x[1]["name"])))
-        results.extend([m[1] for m in matches[:15]])
+        # 4. Pencarian Cerdas Terpadu (Semua Aplikasi Win32/UWP + Semua File & Folder)
+        results.extend(APP_CATALOG.search(raw, include_files=True, limit=28))
 
-        # 4. Pencarian Google Web Fallback
-        results.append({
-            "name": tr("spot_search_web", raw=raw),
-            "path": f"https://www.google.com/search?q={raw}",
-            "type": "web",
-            "category": tr("spot_web_search_cat"),
-            "desc": tr("spot_web_search_desc"),
-        })
+        # 5. Pencarian Google Web Fallback
+        clean_q = raw[1:].strip() if raw.startswith("?") else raw
+        if clean_q:
+            results.append({
+                "name": tr("spot_search_web", raw=clean_q),
+                "path": f"https://www.google.com/search?q={clean_q}",
+                "type": "web",
+                "category": tr("spot_web_search_cat"),
+                "desc": tr("spot_web_search_desc"),
+            })
 
         self._populate_results(results)
 
@@ -439,7 +493,7 @@ class LivingSearch(QWidget):
         self.preview_title.setText(name)
         self.preview_badge.setText(category)
         self.preview_desc.setText(desc if len(desc) < 72 else desc[:69] + "...")
-        self.preview_action_btn.setText("↵ Salin Hasil" if item_type == "calc" else "↵ Buka")
+        self.preview_action_btn.setText(f"↵ {tr('btn_copy')}" if item_type == "calc" else tr("spot_enter_open"))
 
     def _get_icon_for_item(self, name: str, path: str, item_type: str) -> QPixmap:
         cache_key = f"{item_type}:{path if item_type != 'calc' else 'calc'}"
@@ -447,7 +501,7 @@ class LivingSearch(QWidget):
             return self._icon_cache[cache_key]
 
         pix = None
-        if item_type == "lnk" and os.path.exists(path):
+        if item_type in ("lnk", "app", "file", "folder") and path and os.path.exists(path):
             try:
                 pix = self.icon_provider.icon(QFileInfo(path)).pixmap(64, 64)
             except Exception:
@@ -482,6 +536,15 @@ class LivingSearch(QWidget):
         elif item_type == "shell":
             c1, c2 = QColor(90, 200, 250), QColor(0, 122, 255)
             sym = "▤"
+        elif item_type == "folder":
+            c1, c2 = QColor(56, 189, 248), QColor(2, 132, 199)
+            sym = "📁"
+        elif item_type == "file":
+            c1, c2 = QColor(100, 116, 139), QColor(71, 85, 105)
+            sym = "📄"
+        elif item_type == "hwnd":
+            c1, c2 = QColor(52, 211, 153), QColor(5, 150, 105)
+            sym = "▣"
         else:
             c1, c2 = QColor(10, 132, 255), QColor(94, 92, 230)
             sym = name[0].upper() if name else "A"
@@ -499,10 +562,17 @@ class LivingSearch(QWidget):
         painter.end()
         return pix
 
-    def _on_item_activated(self, item: QListWidgetItem):
+    def _launch_current_item(self):
+        cur = self.results_list.currentItem()
+        if cur:
+            self._on_item_activated(cur, reveal=None)
+
+    def _on_item_activated(self, item: QListWidgetItem, reveal: bool | None = None):
         data = item.item_data if isinstance(item, SpotlightResultItem) else None
         if not data:
             return
+        if reveal is None:
+            reveal = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ControlModifier)
 
         path = data.get("path", "")
         item_type = data.get("type", "")
@@ -514,6 +584,15 @@ class LivingSearch(QWidget):
                 cb.setText(str(path).replace(",", ""))
             return
 
+        if item_type == "hwnd":
+            try:
+                hwnd = int(path)
+                if hwnd:
+                    self._win_manager.focus_window(hwnd, toggle_minimize=False)
+            except Exception:
+                pass
+            return
+
         if item_type == "action":
             execute_system_action(path)
             return
@@ -523,13 +602,7 @@ class LivingSearch(QWidget):
             return
 
         if path:
-            try:
-                os.startfile(path)
-            except Exception:
-                try:
-                    subprocess.Popen(path, shell=True)
-                except Exception as e:
-                    print(f"[Spotlight] Gagal membuka {path}: {e}")
+            launch_catalog_item(path, reveal=reveal)
 
     def keyPressEvent(self, event: QKeyEvent):
         key = event.key()
@@ -549,7 +622,8 @@ class LivingSearch(QWidget):
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             current = self.results_list.currentItem()
             if current:
-                self._on_item_activated(current)
+                is_ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+                self._on_item_activated(current, reveal=is_ctrl)
             return
         super().keyPressEvent(event)
 

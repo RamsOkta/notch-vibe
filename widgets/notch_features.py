@@ -42,6 +42,8 @@ from core.system_api import (
     URL_PATTERN,
     snap_window,
     get_cached_ai_usage,
+    score_search_match,
+    launch_catalog_item,
 )
 from core.i18n import tr
 from widgets.icon_buttons import MediaIconButton
@@ -1795,6 +1797,7 @@ class NotchCommandPalette(QWidget):
             return None
 
     def show_palette(self, screen):
+        APP_CATALOG.refresh_if_stale_async()
         if callable(self._data_provider):
             try:
                 self._dynamic_snapshot = self._data_provider() or {}
@@ -1822,18 +1825,28 @@ class NotchCommandPalette(QWidget):
         self.list_w.addItem(it)
 
     @staticmethod
-    def _matches(q_tokens: list[str], *fields: str) -> bool:
-        if not q_tokens:
+    def _matches(raw_query: str, *fields: str) -> bool:
+        if not raw_query:
             return True
-        hay = " ".join(f.lower() for f in fields if f)
-        return all(tok in hay for tok in q_tokens)
+        name = fields[0] if fields else ""
+        cat = fields[1] if len(fields) > 1 else ""
+        extra = " ".join(fields[2:]) if len(fields) > 2 else ""
+        return score_search_match(raw_query, name, cat, extra) is not None
 
     def _populate(self, text: str):
         self.list_w.clear()
         raw = text.strip()
-        q = raw.lower()
-        q_tokens = q.split() if q else []
         ctx = self._dynamic_snapshot
+
+        # 0. Perintah Terminal Langsung (> ...) & Path Lokal Langsung
+        if raw.startswith(">") and len(raw) > 1:
+            cmd = raw[1:].strip()
+            self._add_item(tr("spot_run_cmd", cmd=cmd), "PowerShell", f"open_path:run_cmd:{cmd}")
+        if raw:
+            exp = os.path.expanduser(raw)
+            if (":" in exp or exp.startswith(("\\\\", "/"))) and os.path.exists(exp):
+                badge = tr("spot_folder") if os.path.isdir(exp) else tr("spot_file")
+                self._add_item(tr("spot_open_path", path=os.path.basename(exp) or exp), badge, f"open_path:{os.path.abspath(exp)}", self._get_file_icon(exp))
 
         # 1. Kalkulator Instan & URL Langsung
         if raw:
@@ -1844,63 +1857,73 @@ class NotchCommandPalette(QWidget):
                 url = raw if raw.startswith(("http://", "https://")) else f"https://{raw}"
                 self._add_item(tr("pal_open_url", url=raw), tr("pal_web_badge"), f"url:{url}")
 
-        # 2. Aksi & Tab Notch (prioritas tinggi saat kosong atau cocok)
+        # Kumpulkan kandidat yang dinilai berdasarkan relevansi ketika ada query
+        ranked_items: list[tuple[int, int, str, str, str, QIcon | None]] = []
+
+        def push_candidate(score: int | None, rank: int, label: str, badge: str, payload: str, icon: QIcon | None = None):
+            if score is not None:
+                ranked_items.append((score, rank, label, badge, payload, icon))
+
+        # 2. Aksi & Tab Notch
         for title, badge, code in self.commands:
-            if self._matches(q_tokens, title, badge, code):
-                self._add_item(title, badge, code)
+            sc = score_search_match(raw, title, badge, code) if raw else 0
+            push_candidate(sc, 0, title, badge, code)
 
         # 3. Jendela Aplikasi yang Sedang Berjalan (Fokus instan!)
         for w in ctx.get("running_windows", []):
             w_title = w.get("title", "")
             exe = w.get("exe", "")
-            if self._matches(q_tokens, w_title, exe, "running window jendela focus fokus"):
+            sc = score_search_match(raw, w_title, exe, "running window jendela focus fokus") if raw else 1
+            if sc is not None:
                 short = w_title if len(w_title) <= 44 else w_title[:41] + "..."
-                self._add_item(short, tr("pal_running", exe=exe), f"hwnd:{w.get('hwnd', 0)}")
+                push_candidate(sc, 1, short, tr("pal_running", exe=exe), f"hwnd:{w.get('hwnd', 0)}")
 
         # 4. File Shelf & Unduhan Terbaru
         for fp in ctx.get("shelf_files", []):
             bn = os.path.basename(fp)
-            if self._matches(q_tokens, bn, "shelf file"):
-                self._add_item(bn, tr("pal_shelf"), f"open_path:{fp}", self._get_file_icon(fp))
+            sc = score_search_match(raw, bn, "shelf file", fp) if raw else 2
+            push_candidate(sc, 2, bn, tr("pal_shelf"), f"open_path:{fp}", self._get_file_icon(fp))
 
         for fp in ctx.get("recent_downloads", []):
             bn = os.path.basename(fp)
-            if self._matches(q_tokens, bn, "downloads unduhan"):
-                self._add_item(bn, tr("pal_downloads"), f"open_path:{fp}", self._get_file_icon(fp))
+            sc = score_search_match(raw, bn, "downloads unduhan", fp) if raw else 2
+            push_candidate(sc, 2, bn, tr("pal_downloads"), f"open_path:{fp}", self._get_file_icon(fp))
 
         # 5. Snippets & Riwayat Clipboard
         for sn in ctx.get("snippets", []):
             stitle = sn.get("title", "Snippet")
             stext = sn.get("text", "")
-            if self._matches(q_tokens, stitle, stext, "snippet"):
-                self._add_item(f"{stitle}: {stext[:30]}", tr("pal_snippet"), f"clip:{stext}")
+            sc = score_search_match(raw, f"{stitle} {stext}", "snippet") if raw else 3
+            push_candidate(sc, 3, f"{stitle}: {stext[:30]}", tr("pal_snippet"), f"clip:{stext}")
 
         for cb_txt in ctx.get("clipboard", []):
             clean = cb_txt.replace("\r", " ").replace("\n", " ")
-            if self._matches(q_tokens, clean, "clipboard klip"):
-                self._add_item(clean[:44], tr("pal_clip"), f"clip:{cb_txt}")
+            sc = score_search_match(raw, clean, "clipboard klip") if raw else 3
+            push_candidate(sc, 3, clean[:44], tr("pal_clip"), f"clip:{cb_txt}")
 
         # 6. Pengingat (Reminders)
         for rem in ctx.get("reminders", []):
             rtxt = rem.get("text", "")
-            if rtxt and self._matches(q_tokens, rtxt, "reminder pengingat"):
-                self._add_item(rtxt, tr("pal_reminder"), "tab:focus")
+            if rtxt:
+                sc = score_search_match(raw, rtxt, "reminder pengingat") if raw else 3
+                push_candidate(sc, 3, rtxt, tr("pal_reminder"), "tab:focus")
 
-        # 7. Seluruh Aplikasi Terinstal, Start Menu, Pengaturan Windows & Tools
-        app_matches = 0
-        max_apps = 22 if q_tokens else 10
-        for item in APP_CATALOG.get_items():
+        # 7. Seluruh Aplikasi (Win32 + Microsoft Store/UWP + App Paths + Settings) & File/Folder Terindeks!
+        catalog_hits = APP_CATALOG.search(raw, include_files=bool(raw), limit=(30 if raw else 10))
+        for item in catalog_hits:
             name = item.get("name", "")
             cat = item.get("category", tr("spot_app"))
             path = item.get("path", "")
             itype = item.get("type", "")
-            if self._matches(q_tokens, name, cat, path):
-                ic = self._get_file_icon(path) if itype == "lnk" else None
-                payload = f"win_action:{path}" if itype == "action" else f"open_path:{path}"
-                self._add_item(name, cat, payload, ic)
-                app_matches += 1
-                if app_matches >= max_apps:
-                    break
+            ic = self._get_file_icon(path) if itype in ("lnk", "app", "file", "folder") else None
+            payload = f"win_action:{path}" if itype == "action" else f"open_path:{path}"
+            sc = score_search_match(raw, name, cat, path) if raw else 4
+            push_candidate(sc if sc is not None else 4, 4, name, cat, payload, ic)
+
+        if raw:
+            ranked_items.sort(key=lambda x: (x[0], x[1], len(x[2])))
+        for _, _, label, badge, payload, ic in ranked_items[:42]:
+            self._add_item(label, badge, payload, ic)
 
         # 8. Pencarian Web & Terjemahan Cepat
         if raw:
@@ -1917,10 +1940,12 @@ class NotchCommandPalette(QWidget):
         else:
             self.list_w.setCurrentRow(0)
 
-    def _run_selected(self):
+    def _run_selected(self, reveal: bool | None = None):
         it = self.list_w.currentItem()
         if not it:
             return
+        if reveal is None:
+            reveal = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ControlModifier)
         code = it.data(Qt.ItemDataRole.UserRole)
         self.hide()
         if not code:
@@ -1940,14 +1965,7 @@ class NotchCommandPalette(QWidget):
                 cb.setText(code[5:])
             self.action_triggered.emit(f"notice:{tr('hud_copied')}:{code[5:24]}")
         elif code.startswith("open_path:"):
-            p = code[10:]
-            try:
-                os.startfile(p)
-            except Exception:
-                try:
-                    subprocess.Popen(p, shell=True)
-                except Exception:
-                    pass
+            launch_catalog_item(code[10:], reveal=reveal)
         else:
             self.action_triggered.emit(code)
 
@@ -1963,6 +1981,8 @@ class NotchCommandPalette(QWidget):
             r = self.list_w.currentRow()
             if r > 0:
                 self.list_w.setCurrentRow(r - 1)
+        elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._run_selected(reveal=bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier))
         else:
             super().keyPressEvent(event)
 

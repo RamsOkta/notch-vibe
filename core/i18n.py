@@ -636,6 +636,15 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
     "btn_muted_app": {"id": "Muted", "en": "Muted", "ja": "消音中"},
     "clip_color": {"id": "Warna {hx}", "en": "Color {hx}", "ja": "色 {hx}"},
     "clip_meta": {"id": "{ts}  •  {chars} kar / {words} kata", "en": "{ts}  •  {chars} chars / {words} words", "ja": "{ts}  •  {chars} 文字 / {words} 語"},
+    "spot_running": {"id": "Sedang Berjalan • {exe}", "en": "Running Window • {exe}", "ja": "実行中 • {exe}"},
+    "spot_file": {"id": "File", "en": "File", "ja": "ファイル"},
+    "spot_folder": {"id": "Folder", "en": "Folder", "ja": "フォルダ"},
+    "spot_uwp": {"id": "Aplikasi Microsoft Store", "en": "Microsoft Store App", "ja": "Microsoft Store アプリ"},
+    "spot_run_cmd": {"id": "Jalankan Terminal: {cmd}", "en": "Run in Terminal: {cmd}", "ja": "端末で実行: {cmd}"},
+    "spot_run_cmd_desc": {"id": "Eksekusi perintah di PowerShell baru", "en": "Execute command in a new PowerShell window", "ja": "新しい PowerShell ウィンドウで実行"},
+    "spot_open_path": {"id": "Buka Lokasi: {path}", "en": "Open Path: {path}", "ja": "パスを開く: {path}"},
+    "spot_path_desc": {"id": "Buka langsung file atau folder di komputer", "en": "Open local file or folder directly", "ja": "ローカルのファイルまたはフォルダを開く"},
+    "spot_reveal_tip": {"id": "↵ Buka   •   Ctrl+↵ Lokasi Explorer   •   > Perintah Terminal", "en": "↵ Open   •   Ctrl+↵ Show in Explorer   •   > Terminal Cmd", "ja": "↵ 開く   •   Ctrl+↵ フォルダ表示   •   > 端末コマンド"},
 }
 
 _ACTIVE_LANG: str = "id"
