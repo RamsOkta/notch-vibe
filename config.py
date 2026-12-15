@@ -6,17 +6,21 @@ IS_WINDOWS = sys.platform == "win32"
 # =============================================================================
 # Dimensi MacBook Pro Dynamic Notch (Nusa Living Notch)
 # =============================================================================
-COMPACT_W, COMPACT_H = 268.0, 32.0        # Idle / Compact Notch (anti-clipping baterai 100% di HiDPI)
+COMPACT_W, COMPACT_H = 268.0, 32.0          # Idle / Compact Notch (anti-clipping baterai 100% di HiDPI)
 COMPACT_MUSIC_W, COMPACT_MUSIC_H = 324.0, 34.0  # Compact saat musik berputar (Dynamic Island)
-HUD_W, HUD_H = 324.0, 40.0                # Hardware HUD (Volume / Brightness / Battery)
-MUSIC_W, MUSIC_H = 464.0, 178.0           # Tab 1: Music Player Dashboard (lega & simetris di 150% HiDPI)
-LYRICS_W, LYRICS_H = 592.0, 182.0         # Tab 1 (Mode Lirik): Side-by-Side Live Karaoke
-TRAY_W, TRAY_H = 476.0, 178.0             # Tab 2: AirDrop / File Shelf Drop Zone
-UTILITY_W, UTILITY_H = 524.0, 204.0       # Tab 3: Calendar + System Monitor + Quick Controls
+COMPACT_ACTIVITY_W, COMPACT_ACTIVITY_H = 356.0, 34.0  # Compact dengan Live Activity (Timer/Stopwatch/Caps/USB)
+HUD_W, HUD_H = 328.0, 40.0                  # Hardware HUD (Volume / Brightness / Battery / Caps / Alert)
+MUSIC_W, MUSIC_H = 532.0, 198.0             # Tab 1: Music Player Dashboard
+MIXER_W, MIXER_H = 548.0, 226.0             # Tab 1 (Submode Sound Mixer Per-App)
+LYRICS_W, LYRICS_H = 612.0, 198.0           # Tab 1 (Submode Lirik): Side-by-Side Live Karaoke
+TRAY_W, TRAY_H = 544.0, 212.0               # Tab 2: Super File Shelf + Image Converter + Zip + Capture
+CLIP_W, CLIP_H = 548.0, 226.0               # Tab 3: Smart Clipboard + Snippets + Quick Search/Translate
+FOCUS_W, FOCUS_H = 548.0, 226.0             # Tab 4: Pomodoro + Stopwatch + Notes + Reminders + Keep Awake
+UTILITY_W, UTILITY_H = 576.0, 238.0         # Tab 5: Kalender + Stats + Camera + Snap + Terminal + AI
 
 # Kanvas Tetap Notch (Zero Window-Resize Jitter)
-CANVAS_W = 630
-CANVAS_H = 224
+CANVAS_W = 668
+CANVAS_H = 264
 EAR_RADIUS = 12.0
 
 # =============================================================================

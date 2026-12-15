@@ -143,15 +143,20 @@ def main():
 
     notch.settings_requested.connect(open_unified_settings)
     dock.settings_requested.connect(open_unified_settings)
+    dock.command_palette_requested.connect(notch.open_command_palette)
 
     # 4. System Tray Icon (Akses Darurat & Cepat di Notification Area)
     tray = QSystemTrayIcon(_build_tray_icon(), app)
-    tray.setToolTip("Nusa macOS Suite (Alt+Space untuk Spotlight)")
+    tray.setToolTip("Nusa macOS Suite (Alt+Space Spotlight • Ctrl+Shift+K Palette)")
     tray_menu = QMenu()
 
     act_spot = QAction("Buka Spotlight Search (Alt + Space)", app)
     act_spot.triggered.connect(dock._action_open_spotlight)
     tray_menu.addAction(act_spot)
+
+    act_pal = QAction("Buka Notch Command Palette (Ctrl + Shift + K)", app)
+    act_pal.triggered.connect(notch.open_command_palette)
+    tray_menu.addAction(act_pal)
 
     act_cfg = QAction("Pengaturan Nusa macOS...", app)
     act_cfg.triggered.connect(open_unified_settings)
@@ -186,7 +191,7 @@ def main():
     # Tangani Ctrl+C dengan bersih agar Taskbar Windows selalu dipulihkan
     signal.signal(signal.SIGINT, lambda *_: app.quit())
 
-    print("[Nusa macOS] Siap! Tekan Alt+Space atau Ctrl+Space untuk Spotlight Search.")
+    print("[Nusa macOS] Siap! Tekan Alt+Space (Spotlight) atau Ctrl+Shift+K (Notch Command Palette).")
     sys.exit(app.exec())
 
 

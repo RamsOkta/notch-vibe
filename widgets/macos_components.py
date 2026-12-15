@@ -8,6 +8,8 @@ Komponen UI Autentik macOS Sequoia untuk Notch & Control Center
 
 import os
 import math
+import time
+import zipfile
 import calendar
 from datetime import date
 
@@ -15,11 +17,12 @@ from PyQt6.QtCore import (
     Qt, QRectF, QPointF, QPoint, QUrl, QMimeData, QFileInfo, pyqtSignal
 )
 from PyQt6.QtGui import (
-    QPainter, QColor, QPainterPath, QPen, QFont, QCursor, QDrag, QPixmap
+    QPainter, QColor, QPainterPath, QPen, QFont, QCursor, QDrag, QPixmap,
+    QImage, QAction, QPdfWriter, QPageSize
 )
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFileIconProvider, QScrollArea,
-    QFrame, QPushButton, QApplication
+    QFrame, QPushButton, QApplication, QMenu
 )
 
 from config import FONT_FAMILY, UI_FONT
@@ -314,14 +317,19 @@ class MacCalendarWidget(QWidget):
 
 
 class _ShelfFileChip(QFrame):
-    """Chip file yang dapat diklik untuk dibuka, dihapus, atau DISERET KELUAR (Drag-Out) ke aplikasi lain!"""
+    """Chip file yang dapat diklik, dikonversi (PNG/JPG/WEBP/PDF), di-zip/unzip, atau DISERET KELUAR!"""
     remove_requested = pyqtSignal(str)
+    stage_generated_file = pyqtSignal(str)
+    pin_image_requested = pyqtSignal(str)
+    island_notice = pyqtSignal(str, str)
+
+    IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".ico", ".tiff"}
 
     def __init__(self, file_path: str, icon_pix: QPixmap, parent=None):
         super().__init__(parent)
         self.file_path = file_path
         self._drag_start: QPoint | None = None
-        self.setFixedSize(96, 86)
+        self.setFixedSize(96, 88)
         self.setCursor(QCursor(Qt.CursorShape.OpenHandCursor))
         self.setStyleSheet("""
             _ShelfFileChip {
@@ -336,11 +344,16 @@ class _ShelfFileChip(QFrame):
         """)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setContentsMargins(6, 5, 6, 5)
         layout.setSpacing(4)
 
         top_bar = QHBoxLayout()
         top_bar.setContentsMargins(0, 0, 0, 0)
+        ext = os.path.splitext(file_path)[1].lstrip(".").upper()[:4] or "DIR"
+        badge = QLabel(ext)
+        badge.setFont(QFont(UI_FONT, 6, QFont.Weight.Bold))
+        badge.setStyleSheet("color: rgba(255,255,255,0.55); background: rgba(255,255,255,0.08); border-radius: 4px; padding: 1px 4px; border: none;")
+        top_bar.addWidget(badge)
         top_bar.addStretch()
         btn_del = MediaIconButton("close_x", size=14, parent=self)
         btn_del.setToolTip("Hapus dari Shelf")
@@ -351,6 +364,10 @@ class _ShelfFileChip(QFrame):
         icon_lbl = QLabel()
         icon_lbl.setFixedSize(34, 34)
         icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if os.path.splitext(file_path)[1].lower() in self.IMAGE_EXTS:
+            thumb = QPixmap(file_path)
+            if not thumb.isNull():
+                icon_pix = thumb
         if icon_pix and not icon_pix.isNull():
             icon_lbl.setPixmap(icon_pix.scaled(34, 34, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
         layout.addWidget(icon_lbl, alignment=Qt.AlignmentFlag.AlignCenter)
@@ -358,11 +375,109 @@ class _ShelfFileChip(QFrame):
         base = os.path.basename(file_path)
         short = base if len(base) <= 13 else base[:10] + "..."
         name_lbl = QLabel(short)
-        name_lbl.setToolTip(file_path)
+        name_lbl.setToolTip(f"{file_path}\nKlik kanan untuk Konversi / Zip / Pin Float")
         name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         name_lbl.setFont(QFont(UI_FONT, 7, QFont.Weight.Medium))
         name_lbl.setStyleSheet(f"color: rgba(255, 255, 255, 0.88); font-family: {FONT_FAMILY}; background: transparent; border: none;")
         layout.addWidget(name_lbl)
+
+    def contextMenuEvent(self, event):
+        ext = os.path.splitext(self.file_path)[1].lower()
+        menu = QMenu(self)
+        menu.setStyleSheet(f"""
+            QMenu {{ background-color: #141720; color: #FFFFFF; border: 1px solid rgba(255,255,255,0.16); border-radius: 10px; padding: 5px; font-family: {FONT_FAMILY}; font-size: 11px; }}
+            QMenu::item {{ padding: 5px 14px; border-radius: 6px; }}
+            QMenu::item:selected {{ background-color: #0A84FF; }}
+        """)
+        act_open = QAction("Buka File", self)
+        act_open.triggered.connect(lambda: os.startfile(self.file_path))
+        menu.addAction(act_open)
+
+        if ext in self.IMAGE_EXTS:
+            act_pin = QAction("📌 Pin Melayang di Atas Layar", self)
+            act_pin.triggered.connect(lambda: self.pin_image_requested.emit(self.file_path))
+            menu.addAction(act_pin)
+
+            conv_menu = menu.addMenu("🖼 Konversi Gambar Offline ke...")
+            conv_menu.setStyleSheet(menu.styleSheet())
+            for fmt in ("PNG", "JPG", "WEBP", "BMP", "ICO", "PDF"):
+                act_f = QAction(f"Simpan sebagai .{fmt.lower()}", self)
+                act_f.triggered.connect(lambda checked=False, f=fmt: self._convert_image(f))
+                conv_menu.addAction(act_f)
+
+        if ext == ".zip":
+            act_unzip = QAction("📦 Ekstrak Arsip (.zip) di Sini", self)
+            act_unzip.triggered.connect(self._unzip_file)
+            menu.addAction(act_unzip)
+        else:
+            act_zip = QAction("🗜 Kompres jadi .zip", self)
+            act_zip.triggered.connect(self._zip_single)
+            menu.addAction(act_zip)
+
+        menu.addSeparator()
+        act_rem = QAction("Hapus dari Shelf", self)
+        act_rem.triggered.connect(lambda: self.remove_requested.emit(self.file_path))
+        menu.addAction(act_rem)
+        menu.exec(event.globalPos())
+
+    def _convert_image(self, target_fmt: str):
+        img = QImage(self.file_path)
+        if img.isNull():
+            return
+        stem = os.path.splitext(self.file_path)[0]
+        out_ext = target_fmt.lower()
+        out_path = f"{stem}_converted.{out_ext}"
+        counter = 1
+        while os.path.exists(out_path):
+            out_path = f"{stem}_converted_{counter}.{out_ext}"
+            counter += 1
+
+        if out_ext == "pdf":
+            writer = QPdfWriter(out_path)
+            writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
+            p = QPainter(writer)
+            pg = p.viewport()
+            scaled = img.scaled(pg.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            x = (pg.width() - scaled.width()) // 2
+            y = (pg.height() - scaled.height()) // 2
+            p.drawImage(x, y, scaled)
+            p.end()
+            ok = os.path.exists(out_path)
+        else:
+            fmt_arg = "JPEG" if out_ext == "jpg" else target_fmt
+            ok = img.save(out_path, fmt_arg, 92)
+
+        if ok:
+            self.stage_generated_file.emit(out_path)
+            self.island_notice.emit("Konversi Selesai", os.path.basename(out_path))
+
+    def _zip_single(self):
+        out_zip = f"{self.file_path}.zip"
+        try:
+            with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+                if os.path.isdir(self.file_path):
+                    base_dir = os.path.dirname(self.file_path)
+                    for root, _, files in os.walk(self.file_path):
+                        for fn in files:
+                            fp = os.path.join(root, fn)
+                            zf.write(fp, os.path.relpath(fp, base_dir))
+                else:
+                    zf.write(self.file_path, os.path.basename(self.file_path))
+            self.stage_generated_file.emit(out_zip)
+            self.island_notice.emit("Arsip Dibuat", os.path.basename(out_zip))
+        except Exception:
+            pass
+
+    def _unzip_file(self):
+        dest = os.path.splitext(self.file_path)[0]
+        os.makedirs(dest, exist_ok=True)
+        try:
+            with zipfile.ZipFile(self.file_path, "r") as zf:
+                zf.extractall(dest)
+            self.stage_generated_file.emit(dest)
+            self.island_notice.emit("Diekstrak", os.path.basename(dest))
+        except Exception:
+            pass
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -393,15 +508,20 @@ class _ShelfFileChip(QFrame):
 
 class AirDropShelfWidget(QWidget):
     """
-    File Drop Shelf ala MacBook Notch (BoringNotch / DropNotch):
-    - Seret file dari Explorer/Desktop ke Notch untuk menyimpannya sementara.
-    - Seret keluar (Drag-Out) dari Notch langsung ke WhatsApp, Browser, Discord, atau Folder!
+    File & Screenshot Drop Shelf Super Lengkap ala MacBook Notchy:
+    - Seret file masuk & keluar antar aplikasi (persisten antar restart!).
+    - Klik kanan gambar -> Konversi Offline (PNG/JPG/WEBP/ICO/PDF) + Pin Float.
+    - Tombol cepat: Capture Layar, Eyedropper Warna, & Zip Semua File di Shelf!
     """
     files_changed = pyqtSignal(int)
+    capture_requested = pyqtSignal()
+    eyedropper_requested = pyqtSignal()
+    pin_image_requested = pyqtSignal(str)
+    island_notice = pyqtSignal(str, str)
 
-    def __init__(self, parent=None):
+    def __init__(self, initial_files: list[str] | None = None, parent=None):
         super().__init__(parent)
-        self.staged_files: list[str] = []
+        self.staged_files: list[str] = [p for p in (initial_files or []) if p and os.path.exists(p)]
         self.icon_provider = QFileIconProvider()
         self.setAcceptDrops(True)
 
@@ -409,14 +529,48 @@ class AirDropShelfWidget(QWidget):
         root.setContentsMargins(4, 2, 4, 2)
         root.setSpacing(6)
 
-        # Header kecil shelf
+        # Header + Tombol Aksi Cepat (Capture, Eyedropper, Zip All, Bersihkan)
         hdr = QHBoxLayout()
         hdr.setContentsMargins(2, 0, 2, 0)
-        self.lbl_title = QLabel("AirDrop File Shelf  •  Seret file masuk atau keluar")
+        hdr.setSpacing(5)
+        self.lbl_title = QLabel("Shelf  •  Seret file atau klik kanan konversi/zip")
         self.lbl_title.setFont(QFont(UI_FONT, 8, QFont.Weight.Medium))
-        self.lbl_title.setStyleSheet(f"color: rgba(255, 255, 255, 0.58); font-family: {FONT_FAMILY};")
+        self.lbl_title.setStyleSheet(f"color: rgba(255, 255, 255, 0.62); font-family: {FONT_FAMILY};")
         hdr.addWidget(self.lbl_title)
         hdr.addStretch()
+
+        pill_ss = f"""
+            QPushButton {{
+                background: rgba(255, 255, 255, 0.10);
+                color: rgba(255, 255, 255, 0.86);
+                border: none; border-radius: 6px; padding: 0 8px;
+                font-size: 10px; font-weight: 600; font-family: {FONT_FAMILY};
+            }}
+            QPushButton:hover {{ background: rgba(10, 132, 255, 0.78); color: #FFFFFF; }}
+        """
+        self.btn_capture = QPushButton("Capture")
+        self.btn_capture.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.btn_capture.setFixedHeight(20)
+        self.btn_capture.setStyleSheet(pill_ss)
+        self.btn_capture.setToolTip("Ambil Screenshot & simpan otomatis ke Shelf")
+        self.btn_capture.clicked.connect(self.capture_requested.emit)
+        hdr.addWidget(self.btn_capture)
+
+        self.btn_eyedrop = QPushButton("Warna Hex")
+        self.btn_eyedrop.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.btn_eyedrop.setFixedHeight(20)
+        self.btn_eyedrop.setStyleSheet(pill_ss)
+        self.btn_eyedrop.setToolTip("Ambil kode warna Hex piksel mana saja di layar")
+        self.btn_eyedrop.clicked.connect(self.eyedropper_requested.emit)
+        hdr.addWidget(self.btn_eyedrop)
+
+        self.btn_zip_all = QPushButton("Zip Semua")
+        self.btn_zip_all.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.btn_zip_all.setFixedHeight(20)
+        self.btn_zip_all.setStyleSheet(pill_ss)
+        self.btn_zip_all.clicked.connect(self.zip_all_files)
+        self.btn_zip_all.hide()
+        hdr.addWidget(self.btn_zip_all)
 
         self.btn_clear = QPushButton("Bersihkan")
         self.btn_clear.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -425,11 +579,8 @@ class AirDropShelfWidget(QWidget):
             QPushButton {{
                 background: rgba(255, 255, 255, 0.10);
                 color: rgba(255, 255, 255, 0.80);
-                border: none;
-                border-radius: 6px;
-                padding: 0 8px;
-                font-size: 10px;
-                font-family: {FONT_FAMILY};
+                border: none; border-radius: 6px; padding: 0 8px;
+                font-size: 10px; font-family: {FONT_FAMILY};
             }}
             QPushButton:hover {{ background: rgba(255, 69, 58, 0.65); color: #FFFFFF; }}
         """)
@@ -472,6 +623,23 @@ class AirDropShelfWidget(QWidget):
 
         self.scroll.setWidget(self.shelf_body)
         root.addWidget(self.scroll, stretch=1)
+        if self.staged_files:
+            self._rebuild_chips()
+
+    def zip_all_files(self):
+        if not self.staged_files:
+            return
+        first_dir = os.path.dirname(self.staged_files[0])
+        out_zip = os.path.join(first_dir, f"Nusa_Bundle_{int(time.time())}.zip")
+        try:
+            with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+                for p in self.staged_files:
+                    if os.path.isfile(p):
+                        zf.write(p, os.path.basename(p))
+            self.add_files([out_zip])
+            self.island_notice.emit("Zip Selesai", os.path.basename(out_zip))
+        except Exception:
+            pass
 
     def add_files(self, paths: list[str]):
         added = False
@@ -504,18 +672,23 @@ class AirDropShelfWidget(QWidget):
         if not self.staged_files:
             self.empty_placeholder.show()
             self.shelf_layout.addWidget(self.empty_placeholder, stretch=1)
+            self.btn_zip_all.hide()
             self.btn_clear.hide()
-            self.lbl_title.setText("AirDrop File Shelf  •  Seret file masuk atau keluar")
+            self.lbl_title.setText("Shelf  •  Seret file atau klik kanan konversi/zip")
             return
 
         self.empty_placeholder.hide()
+        self.btn_zip_all.setVisible(len(self.staged_files) >= 1)
         self.btn_clear.show()
-        self.lbl_title.setText(f"AirDrop File Shelf  •  {len(self.staged_files)} file siap ditarik keluar")
+        self.lbl_title.setText(f"Shelf  •  {len(self.staged_files)} file siap ditarik / dikonversi")
 
         for fp in self.staged_files:
             pix = self.icon_provider.icon(QFileInfo(fp)).pixmap(64, 64)
             chip = _ShelfFileChip(fp, pix, self.shelf_body)
             chip.remove_requested.connect(self.remove_file)
+            chip.stage_generated_file.connect(lambda np: self.add_files([np]))
+            chip.pin_image_requested.connect(self.pin_image_requested.emit)
+            chip.island_notice.connect(self.island_notice.emit)
             self.shelf_layout.addWidget(chip)
         self.shelf_layout.addStretch()
 

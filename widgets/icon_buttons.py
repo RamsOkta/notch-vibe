@@ -354,3 +354,64 @@ class MediaIconButton(QWidget):
             d = 3.2
             painter.drawLine(QPointF(cx - d, cy - d), QPointF(cx + d, cy + d))
             painter.drawLine(QPointF(cx + d, cy - d), QPointF(cx - d, cy + d))
+
+        elif it in ("mic", "mic_mute"):
+            pen = QPen(QColor(255, 69, 58) if it == "mic_mute" else fill_color, 1.45, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(QRectF(cx - 2.3, cy - 5.2, 4.6, 7.2), 2.3, 2.3)
+            painter.drawArc(QRectF(cx - 4.4, cy - 2.4, 8.8, 6.8), 180 * 16, 180 * 16)
+            painter.drawLine(QPointF(cx, cy + 4.4), QPointF(cx, cy + 6.4))
+            painter.drawLine(QPointF(cx - 2.4, cy + 6.4), QPointF(cx + 2.4, cy + 6.4))
+            if it == "mic_mute":
+                painter.drawLine(QPointF(cx - 5.0, cy + 4.5), QPointF(cx + 5.0, cy - 4.5))
+
+        elif it == "camera":
+            pen = QPen(fill_color, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(QRectF(cx - 6.0, cy - 3.6, 8.2, 7.2), 1.8, 1.8)
+            tri = QPainterPath()
+            tri.moveTo(cx + 2.4, cy - 1.4)
+            tri.lineTo(cx + 6.0, cy - 3.4)
+            tri.lineTo(cx + 6.0, cy + 3.4)
+            tri.lineTo(cx + 2.4, cy + 1.4)
+            tri.closeSubpath()
+            painter.drawPath(tri)
+
+        elif it == "mixer":
+            pen = QPen(fill_color, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            for idx_x, dot_y in ((-3.8, cy - 2.0), (0.0, cy + 2.2), (3.8, cy - 0.8)):
+                painter.drawLine(QPointF(cx + idx_x, cy - 5.2), QPointF(cx + idx_x, cy + 5.2))
+                painter.setBrush(QColor(10, 132, 255) if self.is_active else fill_color)
+                painter.drawEllipse(QPointF(cx + idx_x, dot_y), 1.8, 1.8)
+
+        elif it == "palette":
+            pen = QPen(fill_color, 1.45, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(QRectF(cx - 5.6, cy - 5.0, 11.2, 10.0), 2.5, 2.5)
+            painter.drawLine(QPointF(cx - 3.0, cy - 1.8), QPointF(cx + 3.0, cy - 1.8))
+            painter.drawLine(QPointF(cx - 3.0, cy + 1.5), QPointF(cx + 1.2, cy + 1.5))
+
+        elif it == "coffee":
+            pen = QPen(QColor(255, 214, 10) if self.is_active else fill_color, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(QRectF(cx - 4.6, cy - 1.8, 7.6, 6.4), 2.0, 2.0)
+            painter.drawArc(QRectF(cx + 2.6, cy - 1.0, 3.4, 3.8), -90 * 16, 180 * 16)
+            painter.drawLine(QPointF(cx - 2.4, cy - 5.0), QPointF(cx - 2.4, cy - 3.4))
+            painter.drawLine(QPointF(cx + 0.6, cy - 5.4), QPointF(cx + 0.6, cy - 3.4))
+
+        elif it == "eye":
+            pen = QPen(fill_color, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            p = QPainterPath()
+            p.moveTo(cx - 6.0, cy)
+            p.quadTo(cx, cy - 4.8, cx + 6.0, cy)
+            p.quadTo(cx, cy + 4.8, cx - 6.0, cy)
+            painter.drawPath(p)
+            painter.setBrush(fill_color)
+            painter.drawEllipse(QPointF(cx, cy), 1.8, 1.8)

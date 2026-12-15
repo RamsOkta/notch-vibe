@@ -91,6 +91,27 @@ if IS_WINDOWS:
     user32.BringWindowToTop.restype = wintypes.BOOL
     user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     user32.PostMessageW.restype = wintypes.BOOL
+    user32.GetKeyState.argtypes = [ctypes.c_int]
+    user32.GetKeyState.restype = ctypes.c_short
+    user32.SetWindowPos.argtypes = [
+        wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+        ctypes.c_int, ctypes.c_int, wintypes.UINT
+    ]
+    user32.SetWindowPos.restype = wintypes.BOOL
+    try:
+        user32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+        user32.SetWindowDisplayAffinity.restype = wintypes.BOOL
+    except Exception:
+        pass
+
+    kernel32.GetLogicalDrives.argtypes = []
+    kernel32.GetLogicalDrives.restype = wintypes.DWORD
+    kernel32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
+    kernel32.GetDriveTypeW.restype = wintypes.UINT
+    kernel32.SetThreadExecutionState.argtypes = [wintypes.DWORD]
+    kernel32.SetThreadExecutionState.restype = wintypes.DWORD
+    ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+    ole32.CoTaskMemFree.restype = None
 
     user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
     user32.MonitorFromWindow.restype = wintypes.HANDLE
@@ -239,7 +260,14 @@ if IS_WINDOWS:
     _CLSID_MMDeviceEnumerator = _GUID("{BCDE0395-E52F-467C-8E3D-C4579291692E}")
     _IID_IMMDeviceEnumerator = _GUID("{A95664D2-9614-4F35-A746-DE8DB63617E6}")
     _IID_IAudioEndpointVolume = _GUID("{5CDF2C82-841E-4546-9722-0CF74078229A}")
+    _IID_IAudioMeterInformation = _GUID("{C02216F6-8C67-4B5B-9D00-D008E73E0064}")
+    _IID_IAudioSessionManager2 = _GUID("{77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F}")
+    _IID_IAudioSessionControl2 = _GUID("{BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D}")
+    _IID_ISimpleAudioVolume = _GUID("{87CE5498-68D6-44E5-9215-6DA47EF883D8}")
 
+    _FT_QueryInterface = ctypes.WINFUNCTYPE(
+        ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p)
+    )
     _FT_Release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)
     _FT_GetDefaultEndpoint = ctypes.WINFUNCTYPE(
         ctypes.c_long, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)
@@ -260,12 +288,34 @@ if IS_WINDOWS:
     _FT_GetMute = ctypes.WINFUNCTYPE(
         ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL)
     )
+    _FT_GetPeakValue = ctypes.WINFUNCTYPE(
+        ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_float)
+    )
+    _FT_GetSessionEnumerator = ctypes.WINFUNCTYPE(
+        ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
+    )
+    _FT_GetSessionCount = ctypes.WINFUNCTYPE(
+        ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)
+    )
+    _FT_GetSessionAt = ctypes.WINFUNCTYPE(
+        ctypes.c_long, ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)
+    )
+    _FT_GetSessionState = ctypes.WINFUNCTYPE(
+        ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)
+    )
+    _FT_GetSessionDisplayName = ctypes.WINFUNCTYPE(
+        ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
+    )
+    _FT_GetSessionProcessId = ctypes.WINFUNCTYPE(
+        ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD)
+    )
 
 
 class SystemAudioController:
-    """Pengontrol Volume Master Windows murni via CoreAudio COM (0 MB overhead)."""
+    """Pengontrol Volume Speaker (data_flow=0) & Mikrofon (data_flow=1) murni via CoreAudio COM."""
 
-    def __init__(self):
+    def __init__(self, data_flow: int = 0):
+        self._data_flow = int(data_flow)  # 0 = eRender (Speaker), 1 = eCapture (Mic)
         self._vol_ptr = None
         self._vtable = None
         self._com_init = False
@@ -302,7 +352,7 @@ class SystemAudioController:
                 return False
 
             evt = ctypes.cast(enum_ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
-            hr2 = _FT_GetDefaultEndpoint(evt[4])(enum_ptr, 0, 1, ctypes.byref(dev_ptr))
+            hr2 = _FT_GetDefaultEndpoint(evt[4])(enum_ptr, self._data_flow, 1, ctypes.byref(dev_ptr))
             if hr2 != 0 or not dev_ptr.value:
                 return False
 
@@ -1399,6 +1449,513 @@ def set_autostart_enabled(enabled: bool) -> bool:
 
 
 # =============================================================================
+# 7B. Notchy Windows-Native Hardware, Privacy, USB, Snap, & AI Engines
+# =============================================================================
+
+class AudioPeakAndMixerController:
+    """
+    CoreAudio COM Engine tambahan untuk fitur Notchy:
+    - Live Audio Spectrum: membaca puncak amplitudo suara sistem (IAudioMeterInformation).
+    - Sound Mixer Per-Aplikasi: membaca/mengatur volume & mute tiap aplikasi (Spotify, Chrome, Discord, dll).
+    """
+
+    def __init__(self):
+        self._meter_ptr = None
+        self._meter_vt = None
+        if IS_WINDOWS:
+            try:
+                ole32.CoInitializeEx(None, 0x2)
+            except Exception:
+                pass
+
+    @staticmethod
+    def _rel(ptr):
+        SystemAudioController._release_com(ptr)
+
+    def _acquire_meter(self) -> bool:
+        self.close()
+        if not IS_WINDOWS:
+            return False
+        enum_p, dev_p, meter_p = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+        try:
+            if ole32.CoCreateInstance(
+                ctypes.byref(_CLSID_MMDeviceEnumerator), None, 23,
+                ctypes.byref(_IID_IMMDeviceEnumerator), ctypes.byref(enum_p)
+            ) != 0 or not enum_p.value:
+                return False
+            evt = ctypes.cast(enum_p, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+            if _FT_GetDefaultEndpoint(evt[4])(enum_p, 0, 1, ctypes.byref(dev_p)) != 0 or not dev_p.value:
+                return False
+            dvt = ctypes.cast(dev_p, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+            if _FT_Activate(dvt[3])(dev_p, ctypes.byref(_IID_IAudioMeterInformation), 23, None, ctypes.byref(meter_p)) != 0 or not meter_p.value:
+                return False
+            self._meter_ptr = meter_p
+            self._meter_vt = ctypes.cast(meter_p, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+            return True
+        except Exception:
+            self._rel(meter_p)
+            return False
+        finally:
+            self._rel(dev_p)
+            self._rel(enum_p)
+
+    def get_master_peak(self) -> float | None:
+        """Mengembalikan puncak amplitudo output sistem (0.0 .. 1.0) untuk Live Audio Spectrum."""
+        if not IS_WINDOWS:
+            return None
+        for attempt in range(2):
+            if not self._meter_ptr or not self._meter_vt:
+                if not self._acquire_meter():
+                    return None
+            try:
+                pk = ctypes.c_float(0.0)
+                hr = _FT_GetPeakValue(self._meter_vt[3])(self._meter_ptr, ctypes.byref(pk))
+                if hr == 0:
+                    return max(0.0, min(1.0, float(pk.value)))
+            except Exception:
+                pass
+            if attempt == 0:
+                self._acquire_meter()
+        return None
+
+    def _iterate_sessions(self, wm: "WindowManagerWin32", target_pid: int | None = None, new_vol: float | None = None, new_mute: bool | None = None) -> list[dict]:
+        """Menjelajahi seluruh sesi audio aktif/idle per aplikasi via IAudioSessionManager2."""
+        results: list[dict] = []
+        if not IS_WINDOWS:
+            return results
+
+        enum_p, dev_p, mgr_p, s_enum_p = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+        seen_pids: set[int] = set()
+        try:
+            if ole32.CoCreateInstance(
+                ctypes.byref(_CLSID_MMDeviceEnumerator), None, 23,
+                ctypes.byref(_IID_IMMDeviceEnumerator), ctypes.byref(enum_p)
+            ) != 0 or not enum_p.value:
+                return results
+            evt = ctypes.cast(enum_p, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+            if _FT_GetDefaultEndpoint(evt[4])(enum_p, 0, 1, ctypes.byref(dev_p)) != 0 or not dev_p.value:
+                return results
+            dvt = ctypes.cast(dev_p, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+            if _FT_Activate(dvt[3])(dev_p, ctypes.byref(_IID_IAudioSessionManager2), 23, None, ctypes.byref(mgr_p)) != 0 or not mgr_p.value:
+                return results
+            mvt = ctypes.cast(mgr_p, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+            if _FT_GetSessionEnumerator(mvt[5])(mgr_p, ctypes.byref(s_enum_p)) != 0 or not s_enum_p.value:
+                return results
+
+            se_vt = ctypes.cast(s_enum_p, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+            cnt = ctypes.c_int(0)
+            if _FT_GetSessionCount(se_vt[3])(s_enum_p, ctypes.byref(cnt)) != 0:
+                return results
+
+            for idx in range(min(32, int(cnt.value))):
+                sc_p = ctypes.c_void_p()
+                sc2_p = ctypes.c_void_p()
+                sav_p = ctypes.c_void_p()
+                try:
+                    if _FT_GetSessionAt(se_vt[4])(s_enum_p, idx, ctypes.byref(sc_p)) != 0 or not sc_p.value:
+                        continue
+                    sc_vt = ctypes.cast(sc_p, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+                    state_v = ctypes.c_int(0)
+                    _FT_GetSessionState(sc_vt[3])(sc_p, ctypes.byref(state_v))
+                    if state_v.value == 2:  # Expired
+                        continue
+
+                    if _FT_QueryInterface(sc_vt[0])(sc_p, ctypes.byref(_IID_IAudioSessionControl2), ctypes.byref(sc2_p)) != 0 or not sc2_p.value:
+                        continue
+                    sc2_vt = ctypes.cast(sc2_p, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+                    pid = wintypes.DWORD(0)
+                    _FT_GetSessionProcessId(sc2_vt[14])(sc2_p, ctypes.byref(pid))
+                    pid_val = int(pid.value)
+                    if pid_val == 0:
+                        continue  # System Sounds handled by master
+
+                    if _FT_QueryInterface(sc_vt[0])(sc_p, ctypes.byref(_IID_ISimpleAudioVolume), ctypes.byref(sav_p)) != 0 or not sav_p.value:
+                        continue
+                    sav_vt = ctypes.cast(sav_p, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+
+                    if target_pid is not None and pid_val == target_pid:
+                        if new_vol is not None:
+                            _FT_SetVolScalar(sav_vt[3])(sav_p, float(max(0.0, min(1.0, new_vol))), None)
+                        if new_mute is not None:
+                            _FT_SetMute(sav_vt[5])(sav_p, 1 if new_mute else 0, None)
+                        continue
+
+                    if target_pid is not None or pid_val in seen_pids:
+                        continue
+                    seen_pids.add(pid_val)
+
+                    vol_f = ctypes.c_float(1.0)
+                    mute_b = wintypes.BOOL(0)
+                    _FT_GetVolScalar(sav_vt[4])(sav_p, ctypes.byref(vol_f))
+                    _FT_GetMute(sav_vt[6])(sav_p, ctypes.byref(mute_b))
+
+                    exe_name, _ = wm._get_exe_info_cached(pid_val)
+                    dname = ""
+                    p_str = ctypes.c_void_p()
+                    if _FT_GetSessionDisplayName(sc_vt[4])(sc_p, ctypes.byref(p_str)) == 0 and p_str.value:
+                        try:
+                            dname = ctypes.wstring_at(p_str.value)
+                        finally:
+                            ole32.CoTaskMemFree(p_str)
+                    if dname.startswith("@") or not dname:
+                        dname = os.path.splitext(exe_name or f"App {pid_val}")[0].replace("-", " ").title()
+
+                    results.append({
+                        "pid": pid_val,
+                        "exe": exe_name or "app.exe",
+                        "name": dname,
+                        "volume": max(0, min(100, int(round(vol_f.value * 100.0)))),
+                        "muted": bool(mute_b.value),
+                        "active": (state_v.value == 1),
+                    })
+                except Exception:
+                    pass
+                finally:
+                    self._rel(sav_p)
+                    self._rel(sc2_p)
+                    self._rel(sc_p)
+        except Exception:
+            pass
+        finally:
+            self._rel(s_enum_p)
+            self._rel(mgr_p)
+            self._rel(dev_p)
+            self._rel(enum_p)
+
+        results.sort(key=lambda r: (not r["active"], r["name"].lower()))
+        return results
+
+    def list_app_sessions(self, wm: "WindowManagerWin32") -> list[dict]:
+        return self._iterate_sessions(wm)
+
+    def set_app_volume(self, wm: "WindowManagerWin32", pid: int, percent: int):
+        pct = max(0, min(100, int(percent)))
+        self._iterate_sessions(wm, target_pid=pid, new_vol=pct / 100.0)
+
+    def set_app_mute(self, wm: "WindowManagerWin32", pid: int, muted: bool):
+        self._iterate_sessions(wm, target_pid=pid, new_mute=muted)
+
+    def close(self):
+        if self._meter_ptr:
+            self._rel(self._meter_ptr)
+            self._meter_ptr = None
+            self._meter_vt = None
+
+
+class KeepAwakeController:
+    """Pengontrol Caffeine / Keep Awake murni Win32 SetThreadExecutionState."""
+
+    ES_CONTINUOUS = 0x80000000
+    ES_SYSTEM_REQUIRED = 0x00000001
+    ES_DISPLAY_REQUIRED = 0x00000002
+
+    def __init__(self):
+        self.active = False
+
+    def set_active(self, enabled: bool) -> bool:
+        self.active = bool(enabled)
+        if not IS_WINDOWS:
+            return self.active
+        try:
+            flags = (
+                self.ES_CONTINUOUS | self.ES_DISPLAY_REQUIRED | self.ES_SYSTEM_REQUIRED
+                if self.active
+                else self.ES_CONTINUOUS
+            )
+            kernel32.SetThreadExecutionState(flags)
+        except Exception:
+            pass
+        return self.active
+
+
+def get_privacy_indicator_state() -> tuple[bool, bool]:
+    """
+    Mendeteksi apakah Kamera atau Mikrofon sedang aktif dipakai oleh aplikasi lain
+    melalui Windows Registry ConsentStore (0 subprocess, <0.2ms!).
+    Return: (mic_active, cam_active)
+    """
+    if not IS_WINDOWS:
+        return False, False
+    import winreg
+    base = r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore"
+
+    def _is_in_use(cap_name: str) -> bool:
+        sub_path = f"{base}\\{cap_name}"
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub_path, 0, winreg.KEY_READ) as root:
+                num_sub, _, _ = winreg.QueryInfoKey(root)
+                for i in range(num_sub):
+                    name = winreg.EnumKey(root, i)
+                    try:
+                        with winreg.OpenKey(root, name, 0, winreg.KEY_READ) as sk:
+                            if name == "NonPackaged":
+                                np_cnt, _, _ = winreg.QueryInfoKey(sk)
+                                for j in range(np_cnt):
+                                    np_name = winreg.EnumKey(sk, j)
+                                    try:
+                                        with winreg.OpenKey(sk, np_name, 0, winreg.KEY_READ) as npsk:
+                                            val, _ = winreg.QueryValueEx(npsk, "LastUsedTimeStop")
+                                            if val == 0:
+                                                return True
+                                    except Exception:
+                                        pass
+                            else:
+                                val, _ = winreg.QueryValueEx(sk, "LastUsedTimeStop")
+                                if val == 0:
+                                    return True
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        return False
+
+    return _is_in_use("microphone"), _is_in_use("webcam")
+
+
+def get_caps_lock_state() -> bool:
+    """Membaca status toggle Caps Lock tanpa keyboard hook."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        return bool(user32.GetKeyState(0x14) & 1)
+    except Exception:
+        return False
+
+
+def list_removable_drives() -> list[dict]:
+    """Mencari drive USB removable yang terhubung (Drive E:, F:, dll)."""
+    drives = []
+    if not IS_WINDOWS:
+        return drives
+    try:
+        mask = kernel32.GetLogicalDrives()
+        for i in range(26):
+            if not (mask & (1 << i)):
+                continue
+            letter = chr(65 + i)
+            root = f"{letter}:\\"
+            if kernel32.GetDriveTypeW(root) == 2:  # DRIVE_REMOVABLE
+                vol_buf = ctypes.create_unicode_buffer(260)
+                kernel32.GetVolumeInformationW(root, vol_buf, 260, None, None, None, None, 0)
+                label = vol_buf.value.strip() or "USB Drive"
+                drives.append({"letter": letter, "root": root, "label": label})
+    except Exception:
+        pass
+    return drives
+
+
+def eject_removable_drive(letter: str) -> bool:
+    """Mengeluarkan (Eject) USB Drive secara aman lewat IOCTL_STORAGE_EJECT_MEDIA."""
+    if not IS_WINDOWS or not letter:
+        return False
+    dev_path = f"\\\\.\\{letter[0].upper()}:"
+    h = kernel32.CreateFileW(dev_path, 0xC0000000, 3, None, 3, 0, None)
+    if not h or h == INVALID_HANDLE_VALUE:
+        h = kernel32.CreateFileW(dev_path, 0x80000000, 3, None, 3, 0, None)
+    if not h or h == INVALID_HANDLE_VALUE:
+        return False
+    try:
+        br = wintypes.DWORD(0)
+        kernel32.DeviceIoControl(h, 0x00090018, None, 0, None, 0, ctypes.byref(br), None)  # FSCTL_LOCK_VOLUME
+        kernel32.DeviceIoControl(h, 0x00090020, None, 0, None, 0, ctypes.byref(br), None)  # FSCTL_DISMOUNT_VOLUME
+        ok = kernel32.DeviceIoControl(h, 0x002D4808, None, 0, None, 0, ctypes.byref(br), None)  # IOCTL_STORAGE_EJECT_MEDIA
+        return bool(ok)
+    except Exception:
+        return False
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def set_window_exclude_from_capture(hwnd: int, exclude: bool) -> bool:
+    """Menyembunyikan/menampilkan jendela dari Screen Recording / Screen Share (WDA_EXCLUDEFROMCAPTURE)."""
+    if not IS_WINDOWS or not hwnd:
+        return False
+    try:
+        affinity = 0x00000011 if exclude else 0x00000000  # WDA_EXCLUDEFROMCAPTURE : WDA_NONE
+        return bool(user32.SetWindowDisplayAffinity(wintypes.HWND(hwnd), affinity))
+    except Exception:
+        return False
+
+
+def snap_window(hwnd: int, zone: str) -> bool:
+    """Menempelkan jendela ke zona macOS Rectangle/Sequoia Tiling (left, right, top, bottom, max, center)."""
+    if not IS_WINDOWS or not hwnd:
+        return False
+
+    class _MI(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("rcMonitor", wintypes.RECT),
+            ("rcWork", wintypes.RECT),
+            ("dwFlags", wintypes.DWORD),
+        ]
+
+    try:
+        hmon = user32.MonitorFromWindow(wintypes.HWND(hwnd), 2)
+        if not hmon:
+            return False
+        mi = _MI()
+        mi.cbSize = ctypes.sizeof(_MI)
+        if not user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            return False
+
+        wl, wt, wr, wb = mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom
+        ww = max(100, wr - wl)
+        wh = max(100, wb - wt)
+
+        if zone == "maximize":
+            user32.ShowWindow(wintypes.HWND(hwnd), 3)  # SW_MAXIMIZE
+            return True
+
+        if user32.IsZoomed(wintypes.HWND(hwnd)) or user32.IsIconic(wintypes.HWND(hwnd)):
+            user32.ShowWindow(wintypes.HWND(hwnd), 9)  # SW_RESTORE
+
+        rects = {
+            "left": (wl, wt, ww // 2, wh),
+            "right": (wl + ww // 2, wt, ww - ww // 2, wh),
+            "top": (wl, wt, ww, wh // 2),
+            "bottom": (wl, wt + wh // 2, ww, wh - wh // 2),
+            "center": (wl + int(ww * 0.12), wt + int(wh * 0.10), int(ww * 0.76), int(wh * 0.80)),
+            "top_left": (wl, wt, ww // 2, wh // 2),
+            "top_right": (wl + ww // 2, wt, ww - ww // 2, wh // 2),
+        }
+        tx, ty, tw, th = rects.get(zone, rects["center"])
+        user32.SetWindowPos(wintypes.HWND(hwnd), 0, tx, ty, tw, th, 0x0040)
+        return True
+    except Exception:
+        return False
+
+
+class NetworkSpeedMonitor:
+    """Pengukur kecepatan Unduh & Unggah jaringan real-time murni Win32 iphlpapi.dll."""
+
+    def __init__(self):
+        self._last_rx = 0
+        self._last_tx = 0
+        self._last_ts = 0.0
+        self._sample_bytes()
+
+    @staticmethod
+    def _sample_bytes() -> tuple[int, int]:
+        if not IS_WINDOWS:
+            return 0, 0
+        try:
+            iphlp = ctypes.windll.iphlpapi
+            # Ambil ukuran buffer terlebih dahulu
+            sz = wintypes.ULONG(0)
+            iphlp.GetIfTable(None, ctypes.byref(sz), False)
+            if sz.value <= 0:
+                return 0, 0
+            buf = (ctypes.c_ubyte * sz.value)()
+            if iphlp.GetIfTable(buf, ctypes.byref(sz), False) != 0:
+                return 0, 0
+
+            # MIB_IFROW ukuran standar 860 byte (termasuk wszName[256] + 5 + bPhysAddr[8] + field DWORD)
+            class _MIB_IFROW(ctypes.Structure):
+                _fields_ = [
+                    ("wszName", wintypes.WCHAR * 256),
+                    ("dwIndex", wintypes.DWORD),
+                    ("dwType", wintypes.DWORD),
+                    ("dwMtu", wintypes.DWORD),
+                    ("dwSpeed", wintypes.DWORD),
+                    ("dwPhysAddrLen", wintypes.DWORD),
+                    ("bPhysAddr", ctypes.c_ubyte * 8),
+                    ("dwAdminStatus", wintypes.DWORD),
+                    ("dwOperStatus", wintypes.DWORD),
+                    ("dwLastChange", wintypes.DWORD),
+                    ("dwInOctets", wintypes.DWORD),
+                    ("dwInUcastPkts", wintypes.DWORD),
+                    ("dwInNUcastPkts", wintypes.DWORD),
+                    ("dwInDiscards", wintypes.DWORD),
+                    ("dwInErrors", wintypes.DWORD),
+                    ("dwInUnknownProtos", wintypes.DWORD),
+                    ("dwOutOctets", wintypes.DWORD),
+                    ("dwOutUcastPkts", wintypes.DWORD),
+                    ("dwOutNUcastPkts", wintypes.DWORD),
+                    ("dwOutDiscards", wintypes.DWORD),
+                    ("dwOutErrors", wintypes.DWORD),
+                    ("dwOutQLen", wintypes.DWORD),
+                    ("dwDescrLen", wintypes.DWORD),
+                    ("bDescr", ctypes.c_ubyte * 256),
+                ]
+
+            num_entries = ctypes.cast(buf, ctypes.POINTER(wintypes.DWORD)).contents.value
+            row_size = ctypes.sizeof(_MIB_IFROW)
+            base_ptr = ctypes.addressof(buf) + 4
+            rx_tot = 0
+            tx_tot = 0
+            for idx in range(min(32, num_entries)):
+                row_ptr = base_ptr + idx * row_size
+                if (row_ptr + row_size) > (ctypes.addressof(buf) + sz.value):
+                    break
+                row = _MIB_IFROW.from_address(row_ptr)
+                if row.dwType != 24:  # Abaikan software loopback
+                    rx_tot += row.dwInOctets
+                    tx_tot += row.dwOutOctets
+            return rx_tot, tx_tot
+        except Exception:
+            return 0, 0
+
+    def sample_kbps(self) -> tuple[float, float]:
+        import time as _t
+        now = _t.monotonic()
+        rx, tx = self._sample_bytes()
+        if self._last_ts <= 0:
+            self._last_rx, self._last_tx, self._last_ts = rx, tx, now
+            return 0.0, 0.0
+        dt = max(0.2, now - self._last_ts)
+        drx = max(0, rx - self._last_rx) if rx >= self._last_rx else 0
+        dtx = max(0, tx - self._last_tx) if tx >= self._last_tx else 0
+        self._last_rx, self._last_tx, self._last_ts = rx, tx, now
+        return round((drx / 1024.0) / dt, 1), round((dtx / 1024.0) / dt, 1)
+
+
+def scan_local_ai_usage() -> list[dict]:
+    """
+    Memindai statistik log lokal asisten AI yang terinstal di komputer pengguna
+    (~/.claude, ~/.codex, ~/.cursor, ~/.gemini) tanpa mengirim data keluar.
+    """
+    import time as _t
+    cutoff = _t.time() - 86400
+    tools = [
+        ("Antigravity / Gemini", os.path.expanduser(r"~\.gemini"), "Active"),
+        ("Claude Code", os.path.expanduser(r"~\.claude"), "CLI"),
+        ("Codex CLI", os.path.expanduser(r"~\.codex"), "CLI"),
+        ("Cursor", os.path.expanduser(r"~\.cursor"), "IDE"),
+    ]
+    summary = []
+    for name, folder, kind in tools:
+        if not os.path.isdir(folder):
+            continue
+        today_files = 0
+        total_kb = 0.0
+        try:
+            for root, _, files in os.walk(folder):
+                if root.count(os.sep) - folder.count(os.sep) > 3:
+                    continue
+                for f in files[:200]:
+                    fp = os.path.join(root, f)
+                    try:
+                        st = os.stat(fp)
+                        if st.st_mtime >= cutoff:
+                            today_files += 1
+                            total_kb += st.st_size / 1024.0
+                    except Exception:
+                        pass
+                if today_files >= 400:
+                    break
+        except Exception:
+            pass
+        summary.append({
+            "name": name,
+            "kind": kind,
+            "sessions_24h": today_files,
+            "kb_24h": round(total_kb, 1),
+        })
+    return summary
+
+
+# =============================================================================
 # 8. Unified Nusa Configuration Manager
 # =============================================================================
 
@@ -1419,10 +1976,30 @@ DEFAULT_NUSA_CONFIG = {
     "notch": {
         "enabled": True,
         "auto_hide_mode": "intellihide",    # 'intellihide' (anti-tutupi tab browser), 'bezel_reserve', 'always_show'
+        "hud_style": "in_notch",            # 'in_notch', 'edge_pill', 'circular_gauge'
+        "idle_style": "minimal",            # 'minimal', 'breathing_orb', 'waveform_glow'
+        "peek_on_hover": True,              # Tampilkan kontrol ringkas saat hover / buka cepat
         "show_hud_popups": True,            # Volume, Brightness, Battery HUD
+        "caps_lock_hud": True,              # HUD konfirmasi tombol Caps Lock
+        "full_charge_target": 95,           # Notifikasi baterai penuh (80-100%)
+        "download_alerts": True,            # Pop-up island saat file selesai diunduh
+        "usb_eject_alerts": True,           # Pop-up USB Drive Eject cepat
         "hide_in_fullscreen": True,         # Sembunyi otomatis saat game/video F11
-        "enable_file_shelf": True,          # AirDrop-like Drop Zone Tray
+        "hide_from_capture": False,         # Sembunyikan Notch dari screen recording / share screen
+        "enable_file_shelf": True,          # AirDrop-like Drop Zone Tray + Image/Zip tools
         "ambient_album_glow": True,         # Dynamic Apple Music glow
+        "live_audio_spectrum": True,        # Spektrum audio real-time via CoreAudio Peak Meter
+        "dev_api_enabled": False,           # Local Developer HTTP API 127.0.0.1:9999
+        "dev_api_token": "nusa-local-dev",
+        "timer_mascot": "orb",              # 'orb', 'cat', 'rocket', 'spark'
+        "notes": "",
+        "reminders": [],
+        "snippets": [
+            {"title": "Salam Email", "text": "Halo, terima kasih atas informasinya. Akan segera saya tindak lanjuti."},
+            {"title": "Terminal venv", "text": "python -m venv .venv; .\\.venv\\Scripts\\Activate.ps1"},
+        ],
+        "shelf_files": [],
+        "launcher_apps": [],
     },
 }
 

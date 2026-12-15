@@ -9,7 +9,7 @@
     "magnify_strength": 1.42,
     "show_running_apps": true,
     "show_downloads_stack": true,
-    "base_size": 46.0,
+    "base_size": 40.0,
     "items": [
       {
         "id": "chrome",
@@ -44,9 +44,35 @@
   "notch": {
     "enabled": true,
     "auto_hide_mode": "intellihide",
+    "hud_style": "circular_gauge",
+    "idle_style": "breathing_orb",
+    "peek_on_hover": true,
     "show_hud_popups": true,
+    "caps_lock_hud": true,
+    "full_charge_target": 95,
+    "download_alerts": true,
+    "usb_eject_alerts": true,
     "hide_in_fullscreen": true,
+    "hide_from_capture": false,
     "enable_file_shelf": true,
-    "ambient_album_glow": true
+    "ambient_album_glow": true,
+    "live_audio_spectrum": true,
+    "dev_api_enabled": true,
+    "dev_api_token": "nusa-local-dev",
+    "timer_mascot": "orb",
+    "notes": "",
+    "reminders": [],
+    "snippets": [
+      {
+        "title": "Salam Email",
+        "text": "Halo, terima kasih atas informasinya. Akan segera saya tindak lanjuti."
+      },
+      {
+        "title": "Terminal venv",
+        "text": "python -m venv .venv; .\\.venv\\Scripts\\Activate.ps1"
+      }
+    ],
+    "shelf_files": [],
+    "launcher_apps": []
   }
 }

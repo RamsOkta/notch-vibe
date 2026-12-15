@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QListWidget, QListWidgetItem, QSlider, QStackedWidget,
     QWidget, QFileDialog, QMessageBox, QFileIconProvider, QFrame,
-    QComboBox, QApplication
+    QComboBox, QApplication, QScrollArea
 )
 
 from config import FONT_FAMILY, UI_FONT, MACOS_THEMES
@@ -431,33 +431,97 @@ class NusaSettingsDialog(QDialog):
 
         self.pages.addWidget(page)
 
-    # --- PAGE 2: Dynamic Notch ---
+    # --- PAGE 2: Dynamic Notch (Scrollable untuk seluruh fitur Notchy) ---
     def _build_page_notch(self):
         page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(12)
+        outer_lay = QVBoxLayout(page)
+        outer_lay.setContentsMargins(0, 0, 0, 0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("""
+            QScrollArea { background: transparent; border: none; }
+            QScrollBar:vertical { background: transparent; width: 5px; }
+            QScrollBar::handle:vertical { background: rgba(255,255,255,0.22); border-radius: 2.5px; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }
+        """)
+        body = QWidget()
+        body.setStyleSheet("background: transparent;")
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(0, 0, 6, 0)
+        lay.setSpacing(10)
 
         self.sw_notch_en = MacSwitch(True)
         self.cmb_notch_mode = QComboBox()
         self.cmb_notch_mode.addItem("Intellihide Cerdas (Anti-Tutupi Tab)", "intellihide")
         self.cmb_notch_mode.addItem("MacBook Bezel (Turunkan Batas Layar)", "bezel_reserve")
         self.cmb_notch_mode.addItem("Selalu Tampil di Atas", "always_show")
+
+        self.cmb_hud_style = QComboBox()
+        self.cmb_hud_style.addItem("Di Dalam Notch (Standar)", "in_notch")
+        self.cmb_hud_style.addItem("Kapsul Tepi Layar (Edge Pill)", "edge_pill")
+        self.cmb_hud_style.addItem("Gauge Melingkar (Circular)", "circular_gauge")
+
+        self.cmb_idle_style = QComboBox()
+        self.cmb_idle_style.addItem("Minimalis (Hemat Daya 0% CPU)", "minimal")
+        self.cmb_idle_style.addItem("Bola Berdenyut (Breathing Orb)", "breathing_orb")
+        self.cmb_idle_style.addItem("Kilau Spektrum (Waveform Glow)", "waveform_glow")
+
+        self.sw_notch_peek = MacSwitch(True)
         self.sw_notch_hud = MacSwitch(True)
+        self.sw_notch_caps = MacSwitch(True)
+        self.sw_notch_dl = MacSwitch(True)
+        self.sw_notch_usb = MacSwitch(True)
         self.sw_notch_fs = MacSwitch(True)
+        self.sw_notch_cap_hide = MacSwitch(False)
         self.sw_notch_shelf = MacSwitch(True)
         self.sw_notch_glow = MacSwitch(True)
+        self.sw_notch_spec = MacSwitch(True)
+        self.sw_notch_api = MacSwitch(False)
 
-        card = _make_group_card([
+        full_wrap = QWidget()
+        fw_lay = QHBoxLayout(full_wrap)
+        fw_lay.setContentsMargins(0, 0, 0, 0)
+        fw_lay.setSpacing(8)
+        self.slider_full_bat = QSlider(Qt.Orientation.Horizontal)
+        self.slider_full_bat.setFixedWidth(120)
+        self.slider_full_bat.setRange(80, 100)
+        self.lbl_full_bat = QLabel("95%")
+        self.lbl_full_bat.setFixedWidth(36)
+        self.lbl_full_bat.setStyleSheet("color: #34D399; font-weight: bold;")
+        self.slider_full_bat.valueChanged.connect(lambda v: self.lbl_full_bat.setText(f"{v}%"))
+        fw_lay.addWidget(self.slider_full_bat)
+        fw_lay.addWidget(self.lbl_full_bat)
+
+        card1 = _make_group_card([
             _make_setting_row("Aktifkan MacBook Dynamic Notch", "Tampilkan Dynamic Notch di bagian atas tengah layar.", self.sw_notch_en),
-            _make_setting_row("Perilaku Notch terhadap Tab Aplikasi", "Intellihide otomatis naik saat browser fullscreen agar tab 100% bebas diklik (tahan kursor di garis atas untuk panggil).", self.cmb_notch_mode),
-            _make_setting_row("Hardware HUD Pop-up (Volume, Layar, Baterai)", "Notch melebar otomatis saat mengubah volume, kecerahan, atau mencolok charger.", self.sw_notch_hud),
-            _make_setting_row("Sembunyi Otomatis saat Video / Game Fullscreen", "Otomatis menghilang saat menonton YouTube F11 atau bermain game layar penuh.", self.sw_notch_fs),
-            _make_setting_row("AirDrop File Shelf (Drop Zone)", "Tarik file ke Notch untuk menampungnya sementara & seret keluar ke aplikasi lain.", self.sw_notch_shelf),
-            _make_setting_row("Ambient Glow Warna Cover Album", "Cahaya lembut dinamis mengikuti warna dominan sampul lagu yang sedang diputar.", self.sw_notch_glow),
+            _make_setting_row("Perilaku Notch terhadap Tab Aplikasi", "Intellihide naik saat browser fullscreen agar tab bebas diklik (tahan kursor di garis atas untuk panggil).", self.cmb_notch_mode),
+            _make_setting_row("Gaya Tampilan HUD (Alt HUD Styles)", "Pilih HUD menyatu di Notch, kapsul melayang di pojok, atau gauge melingkar.", self.cmb_hud_style),
+            _make_setting_row("Animasi Saat Idle (Custom Idle)", "Pilih efek visual ketika musik tidak sedang berputar.", self.cmb_idle_style),
+            _make_setting_row("Peek on Hover (Kontrol Ringkas Saat Hover)", "Arahkan kursor ke pill untuk kontrol musik cepat tanpa membuka laci penuh.", self.sw_notch_peek),
         ])
-        lay.addWidget(card)
+        card2 = _make_group_card([
+            _make_setting_row("Hardware HUD Pop-up (Volume & Layar)", "Muncul otomatis saat mengubah volume, kecerahan, atau mencolok charger.", self.sw_notch_hud),
+            _make_setting_row("Caps Lock HUD", "Tampilkan konfirmasi singkat saat tombol Caps Lock aktif/mati.", self.sw_notch_caps),
+            _make_setting_row("Target Notifikasi Baterai Penuh", "Peringatan saat daya mencapai batas untuk mencabut charger.", full_wrap),
+            _make_setting_row("Download & USB Eject Alerts", "Island instan saat unduhan selesai atau USB Drive dicolokkan.", self.sw_notch_dl),
+            _make_setting_row("USB One-Tap Eject", "Munculkan tombol cepat Eject aman saat flashdisk terdeteksi.", self.sw_notch_usb),
+        ])
+        card3 = _make_group_card([
+            _make_setting_row("Spektrum Audio Live (CoreAudio Peak)", "Bar spektrum musik bereaksi langsung terhadap level suara sistem.", self.sw_notch_spec),
+            _make_setting_row("Ambient Glow Warna Cover Album", "Cahaya lembut dinamis mengikuti warna sampul lagu yang sedang diputar.", self.sw_notch_glow),
+            _make_setting_row("Sembunyikan dari Screen Capture / Share", "Jaga privasi Notch agar tidak terekam saat rapat Zoom/Meet/OBS.", self.sw_notch_cap_hide),
+            _make_setting_row("Sembunyi Otomatis saat Video / Game F11", "Menghilang total ketika menonton video atau bermain game layar penuh.", self.sw_notch_fs),
+            _make_setting_row("AirDrop File Shelf & Image/Zip Tools", "Aktifkan drop zone file dengan konverter gambar & kompresi ZIP offline.", self.sw_notch_shelf),
+            _make_setting_row("Developer Local HTTP API (127.0.0.1:9999)", "Izinkan skrip lokal mengirim live activity ke Notch (Nonaktif secara default).", self.sw_notch_api),
+        ])
+        lay.addWidget(card1)
+        lay.addWidget(card2)
+        lay.addWidget(card3)
         lay.addStretch()
+        scroll.setWidget(body)
+        outer_lay.addWidget(scroll)
         self.pages.addWidget(page)
 
     # --- PAGE 3: Performance & Display ---
@@ -529,10 +593,26 @@ class NusaSettingsDialog(QDialog):
         nm_idx = self.cmb_notch_mode.findData(notch.get("auto_hide_mode", "intellihide"))
         if nm_idx >= 0:
             self.cmb_notch_mode.setCurrentIndex(nm_idx)
+        hs_idx = self.cmb_hud_style.findData(notch.get("hud_style", "in_notch"))
+        if hs_idx >= 0:
+            self.cmb_hud_style.setCurrentIndex(hs_idx)
+        is_idx = self.cmb_idle_style.findData(notch.get("idle_style", "minimal"))
+        if is_idx >= 0:
+            self.cmb_idle_style.setCurrentIndex(is_idx)
+        self.sw_notch_peek.setChecked(notch.get("peek_on_hover", True))
         self.sw_notch_hud.setChecked(notch.get("show_hud_popups", True))
+        self.sw_notch_caps.setChecked(notch.get("caps_lock_hud", True))
+        f_bat = int(notch.get("full_charge_target", 95))
+        self.slider_full_bat.setValue(max(80, min(100, f_bat)))
+        self.lbl_full_bat.setText(f"{self.slider_full_bat.value()}%")
+        self.sw_notch_dl.setChecked(notch.get("download_alerts", True))
+        self.sw_notch_usb.setChecked(notch.get("usb_eject_alerts", True))
+        self.sw_notch_spec.setChecked(notch.get("live_audio_spectrum", True))
+        self.sw_notch_glow.setChecked(notch.get("ambient_album_glow", True))
+        self.sw_notch_cap_hide.setChecked(notch.get("hide_from_capture", False))
         self.sw_notch_fs.setChecked(notch.get("hide_in_fullscreen", True))
         self.sw_notch_shelf.setChecked(notch.get("enable_file_shelf", True))
-        self.sw_notch_glow.setChecked(notch.get("ambient_album_glow", True))
+        self.sw_notch_api.setChecked(notch.get("dev_api_enabled", False))
 
         # Performa & Tema
         t_idx = self.cmb_theme.findData(self.cfg.get("theme", "dark_glass"))
@@ -636,6 +716,26 @@ class NusaSettingsDialog(QDialog):
     def _on_save(self):
         set_autostart_enabled(self.sw_autostart.isChecked())
 
+        notch_merged = dict(self.cfg.get("notch", {}))
+        notch_merged.update({
+            "enabled": self.sw_notch_en.isChecked(),
+            "auto_hide_mode": self.cmb_notch_mode.currentData() or "intellihide",
+            "hud_style": self.cmb_hud_style.currentData() or "in_notch",
+            "idle_style": self.cmb_idle_style.currentData() or "minimal",
+            "peek_on_hover": self.sw_notch_peek.isChecked(),
+            "show_hud_popups": self.sw_notch_hud.isChecked(),
+            "caps_lock_hud": self.sw_notch_caps.isChecked(),
+            "full_charge_target": int(self.slider_full_bat.value()),
+            "download_alerts": self.sw_notch_dl.isChecked(),
+            "usb_eject_alerts": self.sw_notch_usb.isChecked(),
+            "live_audio_spectrum": self.sw_notch_spec.isChecked(),
+            "ambient_album_glow": self.sw_notch_glow.isChecked(),
+            "hide_from_capture": self.sw_notch_cap_hide.isChecked(),
+            "hide_in_fullscreen": self.sw_notch_fs.isChecked(),
+            "enable_file_shelf": self.sw_notch_shelf.isChecked(),
+            "dev_api_enabled": self.sw_notch_api.isChecked(),
+        })
+
         new_cfg = {
             "theme": self.cmb_theme.currentData() or "dark_glass",
             "performance_mode": self.cmb_perf.currentData() or "auto",
@@ -650,14 +750,7 @@ class NusaSettingsDialog(QDialog):
                 "base_size": float(self.slider_size.value()),
                 "items": list(self.pinned_apps),
             },
-            "notch": {
-                "enabled": self.sw_notch_en.isChecked(),
-                "auto_hide_mode": self.cmb_notch_mode.currentData() or "intellihide",
-                "show_hud_popups": self.sw_notch_hud.isChecked(),
-                "hide_in_fullscreen": self.sw_notch_fs.isChecked(),
-                "enable_file_shelf": self.sw_notch_shelf.isChecked(),
-                "ambient_album_glow": self.sw_notch_glow.isChecked(),
-            },
+            "notch": notch_merged,
         }
         self.config_saved.emit(new_cfg)
         self.settings_saved.emit(new_cfg)

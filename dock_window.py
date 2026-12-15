@@ -75,19 +75,18 @@ if IS_WINDOWS:
 
 
 class GlobalHotKeyFilter(QAbstractNativeEventFilter):
-    """Menangkap Global HotKey resmi Windows (Alt+Space & Ctrl+Space) tanpa keyboard hook."""
+    """Menangkap Global HotKey resmi Windows (Spotlight Alt+Space & Command Palette Ctrl+Shift+K) tanpa keyboard hook."""
 
-    def __init__(self, hotkey_ids: list[int], callback):
+    def __init__(self, handlers: dict[int, object]):
         super().__init__()
-        self.hotkey_ids = set(hotkey_ids)
-        self.callback = callback
+        self.handlers = dict(handlers)
 
     def nativeEventFilter(self, eventType, message):
         if eventType == "windows_generic_MSG":
             try:
                 msg = wintypes.MSG.from_address(message.__int__())
-                if msg.message == 0x0312 and msg.wParam in self.hotkey_ids:  # WM_HOTKEY
-                    self.callback()
+                if msg.message == 0x0312 and msg.wParam in self.handlers:  # WM_HOTKEY
+                    self.handlers[msg.wParam]()
                     return True, 0
             except Exception:
                 pass
@@ -98,6 +97,7 @@ class LivingDock(QWidget):
     """macOS Sequoia Dynamic Dock dengan fitur lengkap & optimasi performa untuk semua laptop."""
 
     settings_requested = pyqtSignal()
+    command_palette_requested = pyqtSignal()
 
     def __init__(
         self,
@@ -241,19 +241,27 @@ class LivingDock(QWidget):
         self.trash_timer.start()
         self.cursor_watchdog.start()
 
-        # Daftarkan Global HotKeys resmi (Alt+Space & Ctrl+Space -> Spotlight)
+        # Daftarkan Global HotKeys resmi (Alt+Space / Ctrl+Space -> Spotlight, Ctrl+Shift+K -> Command Palette)
         self.registered_hotkeys: list[int] = []
         self.hotkey_filter = None
         if IS_WINDOWS:
             MOD_ALT = 0x0001
             MOD_CONTROL = 0x0002
+            MOD_SHIFT = 0x0004
             VK_SPACE = 0x20
+            VK_K = 0x4B
+            hk_handlers = {}
             if user32.RegisterHotKey(int(self.winId()), 1001, MOD_ALT, VK_SPACE):
                 self.registered_hotkeys.append(1001)
+                hk_handlers[1001] = self._action_open_spotlight
             if user32.RegisterHotKey(int(self.winId()), 1002, MOD_CONTROL, VK_SPACE):
                 self.registered_hotkeys.append(1002)
-            if self.registered_hotkeys:
-                self.hotkey_filter = GlobalHotKeyFilter(self.registered_hotkeys, self._action_open_spotlight)
+                hk_handlers[1002] = self._action_open_spotlight
+            if user32.RegisterHotKey(int(self.winId()), 1003, MOD_CONTROL | MOD_SHIFT, VK_K):
+                self.registered_hotkeys.append(1003)
+                hk_handlers[1003] = self.command_palette_requested.emit
+            if hk_handlers:
+                self.hotkey_filter = GlobalHotKeyFilter(hk_handlers)
                 app = QApplication.instance()
                 if app:
                     app.installNativeEventFilter(self.hotkey_filter)

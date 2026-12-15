@@ -10,6 +10,21 @@ from widgets.macos_components import (
     MacCalendarWidget,
     AirDropShelfWidget,
 )
+from widgets.notch_features import (
+    SoundMixerWidget,
+    ClipAndSnippetWidget,
+    FocusProductivityWidget,
+    NotchTerminalWidget,
+    NotchToolsSubpanel,
+    CameraMirrorPopup,
+    TeleprompterPopup,
+    ColorEyedropperOverlay,
+    ScreenCaptureOverlay,
+    PinnedCaptureCard,
+    CleanLockOverlay,
+    EdgeFloatingHudPopup,
+    NotchCommandPalette,
+)
 
 __all__ = [
     "AppleWaveform",
@@ -23,4 +38,17 @@ __all__ = [
     "MacCapsuleSlider",
     "MacCalendarWidget",
     "AirDropShelfWidget",
+    "SoundMixerWidget",
+    "ClipAndSnippetWidget",
+    "FocusProductivityWidget",
+    "NotchTerminalWidget",
+    "NotchToolsSubpanel",
+    "CameraMirrorPopup",
+    "TeleprompterPopup",
+    "ColorEyedropperOverlay",
+    "ScreenCaptureOverlay",
+    "PinnedCaptureCard",
+    "CleanLockOverlay",
+    "EdgeFloatingHudPopup",
+    "NotchCommandPalette",
 ]

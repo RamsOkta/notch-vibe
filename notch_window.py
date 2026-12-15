@@ -1,27 +1,39 @@
 """
-Nusa MacBook Pro Living Notch (macOS Sequoia Dynamic Notch Edition)
-===================================================================
-Menghadirkan pengalaman MacBook Pro Dynamic Notch / BoringNotch / Alcove secara autentik:
-- Geometri Notch Hitam Pekat OLED (#000000) presisi dengan telinga melengkung khas MacBook Pro.
-- Anti-Clipping HiDPI: Teks baterai 100% / ⚡100% + Mini Cover Art tampil utuh tajam di semua skala DPI.
-- Tab-Aware Smart Intellihide:
-  * Saat aplikasi/browser dimaksimalkan (fullscreen) sehingga tab berada di bagian atas layar,
-    Notch otomatis meluncur naik ke atas bezel (0 piksel menghalangi klik tab browser!).
-  * Sentuhkan & tahan kursor ~0.25 detik tepat di garis paling atas-tengah layar untuk memanggil Notch kapan saja.
-  * Otomatis meluncur turun kembali saat di Desktop atau tidak ada tab jendela yang tertutup.
-  * Juga mendukung 'MacBook Bezel Mode' (menurunkan batas atas jendela maximize di bawah Notch).
-- Hardware HUD Pop-ups Real-time (Volume, Brightness, Battery Charging).
-- Hub Multi-Tab MacBook Notch: Musik & Lirik Karaoke, AirDrop File Shelf (Drag-In & Drag-Out), Kalender & Sistem.
+Nusa MacBook Pro Living Notch (macOS Sequoia + Notchy Edition)
+==================================================================
+Menghadirkan seluruh pengalaman MacBook Pro Dynamic Notch & Notchy ke Windows 10/11:
+- Geometri Notch Hitam Pekat OLED (#000000) dengan telinga melengkung presisi khas MacBook Pro.
+- Anti-Clipping HiDPI & Tab-Aware Smart Intellihide:
+  * Otomatis meluncur naik & tembus klik (WS_EX_TRANSPARENT) saat browser/aplikasi fullscreen
+    agar 100% tab browser & tombol jendela bebas diklik!
+  * Sentuh & tahan kursor ~0.25s di garis paling atas-tengah layar untuk memanggil kapan saja.
+- Multiple Live Activities & Hardware/System Islands:
+  * Volume, Brightness, & Battery Charging HUD (dengan pilihan gaya In-Notch, Edge Pill, atau Circular Gauge).
+  * Caps Lock HUD, Full Charge Island (80–100%), Download Alerts, & USB Drive One-Tap Eject!
+  * Privacy Indicator Dots asli macOS (Hijau Kamera, Oranye Mikrofon) via Win32 Registry.
+  * Drift-free Stopwatch & Pomodoro Countdown (+ Timer Mascot) berjalan live di pill.
+- Live Audio Spectrum (CoreAudio IAudioMeterInformation) + Custom Idle Animation + Peek on Hover.
+- Hub 5 Tab Produktivitas Penuh:
+  1. Musik (Play/Pause/Scrub, Synced Lyrics LRCLIB, & Per-App Sound Mixer)
+  2. Shelf (Drag-In/Out File, Offline Image Converter PNG/JPG/WEBP/PDF, Zip/Unzip, Capture, Eyedropper, Pin Float)
+  3. Klip (Smart Clipboard History + Pin + URL/Hex/Email Actions, Snippets, Search & Translate 9 Mesin)
+  4. Fokus (Pomodoro, Stopwatch, Keep Awake, Mic Mute Global, Mode DND, Quick Notes, Reminders, Teleprompter)
+  5. Alat (Kalender, Live CPU/RAM/Net/Cuaca, Window Snapping, Camera Mirror, Clean Lock, Terminal, AI Usage)
+- Command Palette, Hidden from Screen Capture (WDA_EXCLUDEFROMCAPTURE), & Opt-In Local Developer HTTP API.
 """
 
 import os
+import json
+import time
+import threading
 import subprocess
-import ctypes
+import urllib.request
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from PyQt6.QtCore import (
     Qt, QTimer, QPropertyAnimation, QRect, QRectF, QPointF, QEasingCurve,
-    pyqtProperty, QParallelAnimationGroup, pyqtSignal, QSize
+    pyqtProperty, QParallelAnimationGroup, pyqtSignal, QSize, QFileSystemWatcher
 )
 from PyQt6.QtGui import (
     QColor, QPainter, QPainterPath, QFont, QAction, QCursor,
@@ -29,17 +41,21 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout,
-    QMenu, QGraphicsOpacityEffect, QFrame, QStackedWidget, QSizePolicy
+    QMenu, QFrame, QStackedWidget, QSizePolicy
 )
 
 from config import (
     IS_WINDOWS,
     COMPACT_W, COMPACT_H,
     COMPACT_MUSIC_W, COMPACT_MUSIC_H,
+    COMPACT_ACTIVITY_W, COMPACT_ACTIVITY_H,
     HUD_W, HUD_H,
     MUSIC_W, MUSIC_H,
+    MIXER_W, MIXER_H,
     LYRICS_W, LYRICS_H,
     TRAY_W, TRAY_H,
+    CLIP_W, CLIP_H,
+    FOCUS_W, FOCUS_H,
     UTILITY_W, UTILITY_H,
     CANVAS_W, CANVAS_H,
     EAR_RADIUS,
@@ -56,16 +72,39 @@ from widgets import (
     MacCapsuleSlider,
     MacCalendarWidget,
     AirDropShelfWidget,
+    SoundMixerWidget,
+    ClipAndSnippetWidget,
+    FocusProductivityWidget,
+    NotchTerminalWidget,
+    NotchToolsSubpanel,
+    CameraMirrorPopup,
+    TeleprompterPopup,
+    ColorEyedropperOverlay,
+    ScreenCaptureOverlay,
+    PinnedCaptureCard,
+    CleanLockOverlay,
+    EdgeFloatingHudPopup,
+    NotchCommandPalette,
 )
 from media import MediaWorker
 from system_api import (
     SystemAudioController,
     SystemBrightnessController,
+    AudioPeakAndMixerController,
+    KeepAwakeController,
+    NetworkSpeedMonitor,
     SystemStatsMonitor,
     WindowManagerWin32,
     compute_performance_profile,
     set_window_click_through,
+    set_window_exclude_from_capture,
+    get_privacy_indicator_state,
+    get_caps_lock_state,
+    list_removable_drives,
+    eject_removable_drive,
+    snap_window,
     load_nusa_config,
+    save_nusa_config,
 )
 
 
@@ -98,11 +137,11 @@ class _NotchTabPill(QPushButton):
         if self._active:
             self.setStyleSheet(f"""
                 QPushButton {{
-                    background-color: rgba(255, 255, 255, 0.18);
+                    background-color: rgba(255, 255, 255, 0.19);
                     color: #FFFFFF;
                     border: none;
                     border-radius: 10px;
-                    padding: 0 10px;
+                    padding: 0 9px;
                     font-family: {FONT_FAMILY};
                     font-size: 10px;
                     font-weight: 600;
@@ -112,25 +151,42 @@ class _NotchTabPill(QPushButton):
             self.setStyleSheet(f"""
                 QPushButton {{
                     background-color: transparent;
-                    color: rgba(255, 255, 255, 0.55);
+                    color: rgba(255, 255, 255, 0.56);
                     border: none;
                     border-radius: 10px;
-                    padding: 0 10px;
+                    padding: 0 9px;
                     font-family: {FONT_FAMILY};
                     font-size: 10px;
                     font-weight: 500;
                 }}
                 QPushButton:hover {{
                     background-color: rgba(255, 255, 255, 0.08);
-                    color: rgba(255, 255, 255, 0.88);
+                    color: rgba(255, 255, 255, 0.90);
                 }}
             """)
 
 
+class _PrivacyDot(QWidget):
+    """Titik indikator privasi macOS asli (Hijau Kamera, Oranye Mikrofon)."""
+    def __init__(self, color: QColor, tooltip: str, parent=None):
+        super().__init__(parent)
+        self._color = QColor(color)
+        self.setFixedSize(7, 7)
+        self.setToolTip(tooltip)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(self._color)
+        p.drawEllipse(QRectF(0.5, 0.5, 6.0, 6.0))
+
+
 class LivingNotch(QWidget):
-    """MacBook Pro Dynamic Notch lengkap dengan Tab-Aware Intellihide, HUD, AirDrop Shelf, & Kalender."""
+    """MacBook Pro Dynamic Notch + Notchy Suite terpadu."""
 
     settings_requested = pyqtSignal()
+    external_island_signal = pyqtSignal(str, str, float)
 
     def __init__(
         self,
@@ -146,23 +202,29 @@ class LivingNotch(QWidget):
         self.notch_cfg = self.nusa_config.get("notch", {})
 
         self._owns_audio = audio_ctrl is None
-        self.audio_ctrl = audio_ctrl if audio_ctrl is not None else SystemAudioController()
+        self.audio_ctrl = audio_ctrl if audio_ctrl is not None else SystemAudioController(0)
+        self.mic_ctrl = SystemAudioController(1)
+        self.mixer_ctrl = AudioPeakAndMixerController()
+        self.keep_awake_ctrl = KeepAwakeController()
+        self.net_monitor = NetworkSpeedMonitor()
         self.brightness_ctrl = brightness_ctrl if brightness_ctrl is not None else SystemBrightnessController()
         self.stats_monitor = stats_monitor if stats_monitor is not None else SystemStatsMonitor()
         self.win_manager = win_manager if win_manager is not None else WindowManagerWin32()
 
-        # State utama & Intellihide anti-tutupi tab browser
+        # State utama & Intellihide
         self.is_expanded = False
         self.is_pinned = False
-        self.active_tab = "music"     # 'music', 'tray', 'utility'
-        self.music_submode = "music"  # 'music' atau 'lyrics'
+        self.active_tab = "music"     # 'music', 'tray', 'clipboard', 'focus', 'utility'
+        self.music_submode = "music"  # 'music', 'lyrics', 'mixer'
+        self.util_submode = "main"    # 'main', 'terminal'
         self.is_hud_active = False
         self.is_hidden_fullscreen = False
         self.is_tabs_covered = False
         self.is_tucked_up = False
         self._edge_dwell_ticks = 0
+        self._peek_active = False
 
-        # State media & visual
+        # Live Activities & Sensor States
         self.last_position = 0.0
         self.track_duration = 210.0
         self.is_playing = False
@@ -171,15 +233,27 @@ class LivingNotch(QWidget):
         self.current_artist = "Putar Spotify / YouTube"
         self.battery_pct = 100
         self._prev_charging: bool | None = None
+        self._full_charge_notified = False
+        self._last_caps = get_caps_lock_state()
+        self._known_drives = {d["letter"] for d in list_removable_drives()}
+        self._pending_eject_drive = ""
+        self._pending_download_path = ""
+        self._known_downloads: set[str] = set()
+        self._active_timer_text = ""
+        self._dnd_active = False
+        self._weather_text = "Cuaca: Lokal"
         self.accent_color = QColor(56, 189, 248)
         self._last_el_txt = ""
         self._last_rem_txt = ""
         self._last_clock_txt = ""
+        self._dev_http_server = None
+        self._hud_action_callback = None
+        self._pinned_capture_cards: list[PinnedCaptureCard] = []
 
         self._last_vol, self._last_muted = self.audio_ctrl.get_volume()
         self._last_bright = self.brightness_ctrl.get_brightness()
 
-        # Geometri animasi (termasuk _slide_y untuk meluncur naik saat tab browser fullscreen!)
+        # Geometri animasi
         self._notch_w = COMPACT_W
         self._notch_h = COMPACT_H
         self._slide_y = 0.0
@@ -200,14 +274,32 @@ class LivingNotch(QWidget):
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.setFixedSize(CANVAS_W, CANVAS_H)
 
+        # Popups & Overlays pendukung Notchy
+        self.edge_hud = EdgeFloatingHudPopup()
+        self.cmd_palette = NotchCommandPalette()
+        self.cmd_palette.action_triggered.connect(self._handle_palette_command)
+        self.camera_popup = CameraMirrorPopup()
+        self.teleprompter_popup = TeleprompterPopup()
+        self.eyedropper_overlay = ColorEyedropperOverlay()
+        self.eyedropper_overlay.color_picked.connect(self._on_color_picked)
+        self.capture_overlay = ScreenCaptureOverlay()
+        self.capture_overlay.captured_file.connect(self._on_screen_captured)
+        self.clean_lock_overlay = CleanLockOverlay()
+
         self._init_ui()
         self._init_animations()
         self._init_timers()
+        self._init_download_watcher()
 
         self._setup_screen_handling()
         self._reposition_center()
         self._apply_performance_profile()
+        self._apply_privacy_capture_mode()
         self._update_mask_and_layout()
+        self._manage_dev_api_server()
+        self._fetch_weather_async()
+
+        self.external_island_signal.connect(self._on_external_island)
 
         self._owns_worker = shared_worker is None
         self.worker = shared_worker if shared_worker is not None else MediaWorker()
@@ -222,10 +314,16 @@ class LivingNotch(QWidget):
             app.aboutToQuit.connect(self._cleanup_on_quit)
 
     def _cleanup_on_quit(self):
+        self.keep_awake_ctrl.set_active(False)
+        self.terminal_page.cleanup()
+        self.camera_popup.stop_and_hide()
+        self._stop_dev_api_server()
         if self._owns_worker and self.worker:
             self.worker.stop_worker()
         if self._owns_audio and self.audio_ctrl:
             self.audio_ctrl.close()
+        self.mic_ctrl.close()
+        self.mixer_ctrl.close()
 
     # =========================================================================
     # Animated Properties
@@ -282,6 +380,8 @@ class LivingNotch(QWidget):
 
         self._reposition_center()
         self._apply_performance_profile()
+        self._apply_privacy_capture_mode()
+        self._manage_dev_api_server()
 
         if not self.notch_cfg.get("hide_in_fullscreen", True) and self.is_hidden_fullscreen:
             self.is_hidden_fullscreen = False
@@ -293,6 +393,10 @@ class LivingNotch(QWidget):
         else:
             self._check_window_overlap_and_fullscreen()
         self.update()
+
+    def _apply_privacy_capture_mode(self):
+        hide_cap = bool(self.notch_cfg.get("hide_from_capture", False))
+        set_window_exclude_from_capture(int(self.winId()), hide_cap)
 
     def _get_target_screen(self):
         screens = QApplication.screens()
@@ -308,6 +412,7 @@ class LivingNotch(QWidget):
             self.nusa_config.get("performance_mode", "auto"), hz
         )
         self.waveform.set_interval(self.perf_profile["waveform_ms"])
+        self.waveform.set_idle_style(self.notch_cfg.get("idle_style", "minimal"))
         self.hud_poll_timer.setInterval(self.perf_profile["hud_poll_ms"])
         self.overlap_timer.setInterval(self.perf_profile["fg_poll_ms"])
 
@@ -353,11 +458,7 @@ class LivingNotch(QWidget):
         return QRectF(x, self._slide_y, self._notch_w, self._notch_h)
 
     def _apply_tight_or_hidden_mask(self):
-        """
-        Saat Notch bersembunyi di atas bezel (is_tucked_up) atau video F11 fullscreen,
-        aktifkan WS_EX_TRANSPARENT + mask 1x1 agar 100% tab browser & tombol close/minimize
-        di atas layar BEBAS DIKLIK tanpa terhalang 1 piksel pun!
-        """
+        """Saat tucked-up atau video F11 fullscreen, aktifkan WS_EX_TRANSPARENT + mask 1x1."""
         hidden_now = (self.is_tucked_up and not self.is_expanded and not self.is_hud_active) or self.is_hidden_fullscreen
         set_window_click_through(int(self.winId()), hidden_now)
         if hidden_now:
@@ -386,7 +487,7 @@ class LivingNotch(QWidget):
             self._apply_tight_or_hidden_mask()
 
     # =========================================================================
-    # UI Construction (Anti-Clipping Battery + Dead-Center Clock)
+    # UI Construction (5-Tab Notchy Architecture + Header Privacy/Live Badges)
     # =========================================================================
 
     def _init_ui(self):
@@ -398,7 +499,7 @@ class LivingNotch(QWidget):
         self.root_layout.setSpacing(6)
 
         # =====================================================================
-        # 1. HEADER BAR (Tanpa QStackedWidget di tengah agar baterai TIDAK PERNAH terjepit!)
+        # 1. HEADER BAR (Anti-Clipping Battery + Privacy Dots + 5 Tabs)
         # =====================================================================
         self.header_stack = QStackedWidget(self)
         self.header_stack.setFixedHeight(26)
@@ -408,15 +509,23 @@ class LivingNotch(QWidget):
         header_bar.setContentsMargins(2, 0, 2, 0)
         header_bar.setSpacing(4)
 
-        # Sisi Kiri: Mini Album Art + Battery Ring + Persentase Utuh Anti-Kepotong
+        # Sisi Kiri: Mini Art + Privacy Dots + Battery Ring + Label + Live Badge
         self.left_header_widget = QWidget()
         left_box = QHBoxLayout(self.left_header_widget)
         left_box.setContentsMargins(0, 0, 0, 0)
-        left_box.setSpacing(5)
+        left_box.setSpacing(4)
 
         self.mini_art = AppleAlbumArtWidget(self, size=18, corner_radius=4.5)
         self.mini_art.hide()
         left_box.addWidget(self.mini_art)
+
+        self.privacy_cam_dot = _PrivacyDot(QColor(48, 209, 88), "Kamera sedang aktif", self)
+        self.privacy_cam_dot.hide()
+        left_box.addWidget(self.privacy_cam_dot)
+
+        self.privacy_mic_dot = _PrivacyDot(QColor(255, 159, 10), "Mikrofon sedang aktif", self)
+        self.privacy_mic_dot.hide()
+        left_box.addWidget(self.privacy_mic_dot)
 
         self.status_ring = StatusRingWidget(self)
         self.status_ring.battery_changed.connect(self._on_battery_changed)
@@ -424,14 +533,20 @@ class LivingNotch(QWidget):
 
         self.battery_label = QLabel(f"{self.status_ring.percent}%")
         self.battery_label.setFont(QFont(UI_FONT, 8, QFont.Weight.DemiBold))
-        self.battery_label.setMinimumWidth(44)
+        self.battery_label.setMinimumWidth(42)
         self.battery_label.setStyleSheet(f"color: rgba(255, 255, 255, 0.85); font-family: {FONT_FAMILY};")
         left_box.addWidget(self.battery_label)
+
+        self.live_badge = QLabel("")
+        self.live_badge.setFont(QFont(UI_FONT, 7, QFont.Weight.Bold))
+        self.live_badge.setStyleSheet(f"color: #38BDF8; font-family: {FONT_FAMILY};")
+        self.live_badge.hide()
+        left_box.addWidget(self.live_badge)
         left_box.addStretch()
         self.left_header_widget.setFixedWidth(74)
         header_bar.addWidget(self.left_header_widget)
 
-        # Sisi Tengah: Jam Dead-Center (saat compact) & Segmented Pill Tabs (saat expanded)
+        # Sisi Tengah: Jam / Peek Bar / Segmented Pill 5 Tabs
         center_holder = QWidget()
         center_lay = QHBoxLayout(center_holder)
         center_lay.setContentsMargins(0, 0, 0, 0)
@@ -444,31 +559,57 @@ class LivingNotch(QWidget):
         self.header_date_time.setStyleSheet(f"color: #FFFFFF; font-family: {FONT_FAMILY};")
         center_lay.addWidget(self.header_date_time)
 
+        # Peek on Hover bar (kontrol ringkas tanpa harus expand penuh)
+        self.peek_bar = QWidget()
+        pk_lay = QHBoxLayout(self.peek_bar)
+        pk_lay.setContentsMargins(0, 0, 0, 0)
+        pk_lay.setSpacing(6)
+        self.pk_prev = MediaIconButton("prev", size=14, parent=self)
+        self.pk_prev.clicked.connect(lambda: self.worker.send_command("prev"))
+        self.pk_play = MediaIconButton("play", size=15, parent=self)
+        self.pk_play.clicked.connect(lambda: self.worker.send_command("play_pause"))
+        self.pk_next = MediaIconButton("next", size=14, parent=self)
+        self.pk_next.clicked.connect(lambda: self.worker.send_command("next"))
+        self.pk_open = QPushButton("Buka")
+        self.pk_open.setFixedHeight(17)
+        self.pk_open.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.pk_open.setStyleSheet(f"QPushButton {{ background: rgba(255,255,255,0.16); color: #FFF; border: none; border-radius: 8px; padding: 0 7px; font-size: 9px; font-weight: 600; font-family: {FONT_FAMILY}; }}")
+        self.pk_open.clicked.connect(self._expand_notch)
+        for w in (self.pk_prev, self.pk_play, self.pk_next, self.pk_open):
+            pk_lay.addWidget(w)
+        self.peek_bar.hide()
+        center_lay.addWidget(self.peek_bar)
+
         self.tab_capsule = QFrame()
         self.tab_capsule.setStyleSheet("background-color: rgba(255, 255, 255, 0.07); border-radius: 11px;")
         tc_lay = QHBoxLayout(self.tab_capsule)
         tc_lay.setContentsMargins(2, 1, 2, 1)
-        tc_lay.setSpacing(2)
+        tc_lay.setSpacing(1)
 
         self.tab_btn_music = _NotchTabPill("Musik")
         self.tab_btn_music.set_active(True)
         self.tab_btn_music.clicked.connect(lambda: self._switch_tab("music"))
 
-        self.tab_btn_tray = _NotchTabPill("Tray")
+        self.tab_btn_tray = _NotchTabPill("Shelf")
         self.tab_btn_tray.clicked.connect(lambda: self._switch_tab("tray"))
 
-        self.tab_btn_util = _NotchTabPill("Kalender")
+        self.tab_btn_clip = _NotchTabPill("Klip")
+        self.tab_btn_clip.clicked.connect(lambda: self._switch_tab("clipboard"))
+
+        self.tab_btn_focus = _NotchTabPill("Fokus")
+        self.tab_btn_focus.clicked.connect(lambda: self._switch_tab("focus"))
+
+        self.tab_btn_util = _NotchTabPill("Alat")
         self.tab_btn_util.clicked.connect(lambda: self._switch_tab("utility"))
 
-        tc_lay.addWidget(self.tab_btn_music)
-        tc_lay.addWidget(self.tab_btn_tray)
-        tc_lay.addWidget(self.tab_btn_util)
+        for tb in (self.tab_btn_music, self.tab_btn_tray, self.tab_btn_clip, self.tab_btn_focus, self.tab_btn_util):
+            tc_lay.addWidget(tb)
         self.tab_capsule.hide()
         center_lay.addWidget(self.tab_capsule)
 
         header_bar.addWidget(center_holder, stretch=1)
 
-        # Sisi Kanan: Lebar simetris dengan sisi kiri agar jam & tab selalu 100% di tengah!
+        # Sisi Kanan: Palette, Pin, Settings, Waveform
         self.right_header_widget = QWidget()
         right_box = QHBoxLayout(self.right_header_widget)
         right_box.setContentsMargins(0, 0, 0, 0)
@@ -477,9 +618,16 @@ class LivingNotch(QWidget):
 
         self.expanded_clock = QLabel("15:00")
         self.expanded_clock.setFont(QFont(UI_FONT, 8, QFont.Weight.Bold))
+        self.expanded_clock.setMinimumWidth(34)
         self.expanded_clock.setStyleSheet(f"color: rgba(255, 255, 255, 0.80); font-family: {FONT_FAMILY};")
         self.expanded_clock.hide()
         right_box.addWidget(self.expanded_clock)
+
+        self.btn_palette = MediaIconButton("palette", size=16, parent=self)
+        self.btn_palette.setToolTip("Command Palette (Ctrl+Shift+K)")
+        self.btn_palette.clicked.connect(self.open_command_palette)
+        self.btn_palette.hide()
+        right_box.addWidget(self.btn_palette)
 
         self.btn_pin = MediaIconButton("pin", size=17, parent=self)
         self.btn_pin.setToolTip("Kunci Notch Tetap Terbuka (Stay Open)")
@@ -499,11 +647,11 @@ class LivingNotch(QWidget):
 
         self.header_stack.addWidget(self.std_header)
 
-        # --- Header Page 1: Hardware HUD Pop-up Bar ---
+        # --- Header Page 1: Interactive Hardware / Alert HUD Bar ---
         self.hud_header = QWidget()
         hud_lay = QHBoxLayout(self.hud_header)
         hud_lay.setContentsMargins(6, 0, 6, 0)
-        hud_lay.setSpacing(10)
+        hud_lay.setSpacing(8)
 
         self.hud_icon = MediaIconButton("volume_high", size=18, parent=self)
         self.hud_icon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -511,12 +659,20 @@ class LivingNotch(QWidget):
 
         self.hud_label = QLabel("Volume")
         self.hud_label.setFont(QFont(UI_FONT, 8, QFont.Weight.DemiBold))
-        self.hud_label.setStyleSheet(f"color: rgba(255, 255, 255, 0.85); font-family: {FONT_FAMILY};")
+        self.hud_label.setStyleSheet(f"color: rgba(255, 255, 255, 0.90); font-family: {FONT_FAMILY};")
         hud_lay.addWidget(self.hud_label)
 
         self.hud_bar = SmoothProgressBar(self)
         self.hud_bar.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         hud_lay.addWidget(self.hud_bar, stretch=1)
+
+        self.hud_action_btn = QPushButton("Aksi")
+        self.hud_action_btn.setFixedHeight(19)
+        self.hud_action_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.hud_action_btn.setStyleSheet(f"QPushButton {{ background: #0A84FF; color: #FFF; border: none; border-radius: 6px; padding: 0 8px; font-size: 9px; font-weight: 700; font-family: {FONT_FAMILY}; }}")
+        self.hud_action_btn.clicked.connect(self._on_hud_action_clicked)
+        self.hud_action_btn.hide()
+        hud_lay.addWidget(self.hud_action_btn)
 
         self.hud_val = QLabel("50%")
         self.hud_val.setFont(QFont(UI_FONT, 8, QFont.Weight.Bold))
@@ -528,7 +684,7 @@ class LivingNotch(QWidget):
         self.root_layout.addWidget(self.header_stack)
 
         # =====================================================================
-        # 2. CONTAINER KONTEN EXPANDED (_DynamicStackedWidget bebas QGraphicsEffect bug di 150% HiDPI & 0 overhead!)
+        # 2. CONTAINER KONTEN EXPANDED (_DynamicStackedWidget bebas QGraphicsEffect bug!)
         # =====================================================================
         self.stack_container = _DynamicStackedWidget(self)
         self.stack_container.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -549,7 +705,6 @@ class LivingNotch(QWidget):
         m1_col = QVBoxLayout()
         m1_col.setSpacing(2)
         m1_col.setContentsMargins(0, 2, 0, 2)
-
         self.m1_title = QLabel("Tidak ada musik")
         self.m1_title.setFont(QFont(UI_FONT, 11, QFont.Weight.Bold))
         self.m1_title.setMinimumHeight(22)
@@ -559,12 +714,16 @@ class LivingNotch(QWidget):
         self.m1_artist.setFont(QFont(UI_FONT, 8))
         self.m1_artist.setMinimumHeight(16)
         self.m1_artist.setStyleSheet(f"color: rgba(255, 255, 255, 0.56); font-family: {FONT_FAMILY};")
-
         m1_col.addStretch()
         m1_col.addWidget(self.m1_title)
         m1_col.addWidget(self.m1_artist)
         m1_col.addStretch()
         top_row.addLayout(m1_col, stretch=1)
+
+        self.btn_goto_mixer = MediaIconButton("mixer", size=22, parent=self, pill_bg=True)
+        self.btn_goto_mixer.setToolTip("Sound Mixer Per-Aplikasi & Audio Switcher")
+        self.btn_goto_mixer.clicked.connect(self._open_mixer_submode)
+        top_row.addWidget(self.btn_goto_mixer)
 
         self.btn_goto_lyrics = MediaIconButton("arrow_right", size=24, parent=self)
         self.btn_goto_lyrics.setToolTip("Buka Mode Lirik Karaoke")
@@ -575,19 +734,15 @@ class LivingNotch(QWidget):
         scrub_row = QHBoxLayout()
         scrub_row.setContentsMargins(2, 0, 2, 0)
         scrub_row.setSpacing(8)
-
         self.m1_elapsed = QLabel("00:00")
         self.m1_elapsed.setFont(QFont(UI_FONT, 8, QFont.Weight.Medium))
         self.m1_elapsed.setStyleSheet(f"color: rgba(255, 255, 255, 0.65); font-family: {FONT_FAMILY}; min-width: 32px;")
-
         self.m1_prog = SmoothProgressBar(self)
         self.m1_prog.seek_requested.connect(self._on_seek_requested)
-
         self.m1_remaining = QLabel("-00:00")
         self.m1_remaining.setFont(QFont(UI_FONT, 8, QFont.Weight.Medium))
         self.m1_remaining.setStyleSheet(f"color: rgba(255, 255, 255, 0.65); font-family: {FONT_FAMILY}; min-width: 36px;")
         self.m1_remaining.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-
         scrub_row.addWidget(self.m1_elapsed)
         scrub_row.addWidget(self.m1_prog, stretch=1)
         scrub_row.addWidget(self.m1_remaining)
@@ -595,27 +750,27 @@ class LivingNotch(QWidget):
 
         ctl_row = QHBoxLayout()
         ctl_row.setContentsMargins(4, 0, 4, 0)
-        ctl_row.setSpacing(16)
-
+        ctl_row.setSpacing(14)
         self.m1_btn_lyrics = MediaIconButton("lyrics_bubble", size=20, parent=self)
-        self.m1_btn_lyrics.setToolTip("Tampilkan Lirik Tersinkronisasi")
         self.m1_btn_lyrics.clicked.connect(self._toggle_lyrics_submode)
         ctl_row.addWidget(self.m1_btn_lyrics)
         ctl_row.addStretch()
 
         self.m1_btn_prev = MediaIconButton("prev", size=22, parent=self)
         self.m1_btn_prev.clicked.connect(lambda: self.worker.send_command("prev"))
-
         self.m1_btn_play = MediaIconButton("play", size=26, parent=self)
         self.m1_btn_play.clicked.connect(lambda: self.worker.send_command("play_pause"))
-
         self.m1_btn_next = MediaIconButton("next", size=22, parent=self)
         self.m1_btn_next.clicked.connect(lambda: self.worker.send_command("next"))
-
         ctl_row.addWidget(self.m1_btn_prev)
         ctl_row.addWidget(self.m1_btn_play)
         ctl_row.addWidget(self.m1_btn_next)
         ctl_row.addStretch()
+
+        self.m1_btn_mic = MediaIconButton("mic", size=19, parent=self)
+        self.m1_btn_mic.setToolTip("Bisukan / Aktifkan Mikrofon Global")
+        self.m1_btn_mic.clicked.connect(self._toggle_global_mic_mute)
+        ctl_row.addWidget(self.m1_btn_mic)
 
         self.m1_btn_mute = MediaIconButton("volume_mute" if self._last_muted else "volume_high", size=20, parent=self)
         self.m1_btn_mute.setToolTip("Bisukan / Bunyikan Audio")
@@ -685,7 +840,6 @@ class LivingNotch(QWidget):
         self.m2_btn_play.clicked.connect(lambda: self.worker.send_command("play_pause"))
         self.m2_btn_next = MediaIconButton("next", size=18, parent=self)
         self.m2_btn_next.clicked.connect(lambda: self.worker.send_command("next"))
-
         lp_ctl.addWidget(self.m2_btn_prev)
         lp_ctl.addWidget(self.m2_btn_play)
         lp_ctl.addWidget(self.m2_btn_next)
@@ -703,19 +857,52 @@ class LivingNotch(QWidget):
         lyr_layout.addWidget(self.lyrics_widget, stretch=1)
         self.stack_container.addWidget(self.lyrics_page)
 
-        # --- Page 2: AirDrop File Shelf ---
-        self.tray_page = AirDropShelfWidget(self)
+        # --- Page 2: Per-App Sound Mixer ---
+        self.mixer_page = SoundMixerWidget(self.mixer_ctrl, self.win_manager, self)
+        self.mixer_page.back_requested.connect(self._back_to_music_submode)
+        self.mixer_page.island_notice.connect(self._emit_notice_hud)
+        self.stack_container.addWidget(self.mixer_page)
+
+        # --- Page 3: Super File & Screenshot Shelf ---
+        self.tray_page = AirDropShelfWidget(initial_files=self.notch_cfg.get("shelf_files", []), parent=self)
         self.tray_page.files_changed.connect(self._on_shelf_files_changed)
+        self.tray_page.capture_requested.connect(self._action_capture_area)
+        self.tray_page.eyedropper_requested.connect(self._action_eyedropper)
+        self.tray_page.pin_image_requested.connect(self._action_pin_capture_card)
+        self.tray_page.island_notice.connect(self._emit_notice_hud)
         self.stack_container.addWidget(self.tray_page)
 
-        # --- Page 3: Kalender + Live CPU/RAM + Sliders ---
+        # --- Page 4: Smart Clipboard History + Snippets + Search/Translate ---
+        self.clip_page = ClipAndSnippetWidget(initial_snippets=self.notch_cfg.get("snippets", []), parent=self)
+        self.clip_page.island_notice.connect(self._emit_notice_hud)
+        self.clip_page.snippets_changed.connect(self._on_snippets_changed)
+        self.stack_container.addWidget(self.clip_page)
+
+        # --- Page 5: Focus (Pomodoro, Stopwatch, Keep Awake, Mic Mute, DND, Notes, Reminders, Teleprompter) ---
+        self.focus_page = FocusProductivityWidget(
+            initial_notes=self.notch_cfg.get("notes", ""),
+            initial_reminders=self.notch_cfg.get("reminders", []),
+            initial_mascot=self.notch_cfg.get("timer_mascot", "orb"),
+            parent=self,
+        )
+        self.focus_page.timer_state_changed.connect(self._on_focus_timer_tick)
+        self.focus_page.keep_awake_toggled.connect(self._on_keep_awake_toggled)
+        self.focus_page.mic_mute_toggled.connect(self._toggle_global_mic_mute)
+        self.focus_page.dnd_toggled.connect(self._on_dnd_toggled)
+        self.focus_page.teleprompter_requested.connect(self._open_teleprompter)
+        self.focus_page.mascot_changed.connect(lambda m: self._persist_notch_field("timer_mascot", m))
+        self.focus_page.notes_changed.connect(lambda n: self._persist_notch_field("notes", n))
+        self.focus_page.reminders_changed.connect(lambda r: self._persist_notch_field("reminders", r))
+        self.stack_container.addWidget(self.focus_page)
+
+        # --- Page 6: Alat & Kalender (Kalender + CPU/RAM + Vol/Bright + Net/Weather/AI + Window Snap + Kamera/Terminal/Clean) ---
         self.utility_page = QWidget()
         util_lay = QHBoxLayout(self.utility_page)
         util_lay.setContentsMargins(4, 2, 4, 2)
-        util_lay.setSpacing(12)
+        util_lay.setSpacing(10)
 
         self.calendar_widget = MacCalendarWidget(self)
-        self.calendar_widget.setFixedWidth(206)
+        self.calendar_widget.setFixedWidth(196)
         util_lay.addWidget(self.calendar_widget)
 
         v_div2 = QFrame()
@@ -725,36 +912,19 @@ class LivingNotch(QWidget):
 
         right_util = QVBoxLayout()
         right_util.setContentsMargins(0, 2, 0, 2)
-        right_util.setSpacing(8)
+        right_util.setSpacing(6)
 
         stat_row = QHBoxLayout()
-        stat_row.setSpacing(8)
-
+        stat_row.setSpacing(6)
         self.cpu_pill = QLabel("CPU  --%")
         self.cpu_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.cpu_pill.setFixedHeight(26)
-        self.cpu_pill.setStyleSheet(f"""
-            background-color: rgba(255, 255, 255, 0.08);
-            border: 1px solid rgba(255, 255, 255, 0.12);
-            border-radius: 8px;
-            color: #38BDF8;
-            font-family: {FONT_FAMILY};
-            font-size: 10px;
-            font-weight: 700;
-        """)
+        self.cpu_pill.setFixedHeight(22)
+        self.cpu_pill.setStyleSheet(f"background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); border-radius: 7px; color: #38BDF8; font-family: {FONT_FAMILY}; font-size: 9px; font-weight: 700;")
 
         self.ram_pill = QLabel("RAM  --%")
         self.ram_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.ram_pill.setFixedHeight(26)
-        self.ram_pill.setStyleSheet(f"""
-            background-color: rgba(255, 255, 255, 0.08);
-            border: 1px solid rgba(255, 255, 255, 0.12);
-            border-radius: 8px;
-            color: #A78BFA;
-            font-family: {FONT_FAMILY};
-            font-size: 10px;
-            font-weight: 700;
-        """)
+        self.ram_pill.setFixedHeight(22)
+        self.ram_pill.setStyleSheet(f"background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); border-radius: 7px; color: #A78BFA; font-family: {FONT_FAMILY}; font-size: 9px; font-weight: 700;")
         stat_row.addWidget(self.cpu_pill, stretch=1)
         stat_row.addWidget(self.ram_pill, stretch=1)
         right_util.addLayout(stat_row)
@@ -769,57 +939,43 @@ class LivingNotch(QWidget):
         self.util_bright_slider.value_changed.connect(self._on_util_brightness_changed)
         right_util.addWidget(self.util_bright_slider)
 
-        act_row = QHBoxLayout()
-        act_row.setSpacing(8)
-        act_row.addWidget(self._make_quick_btn("Tangkapan", self._action_screenshot))
-        act_row.addWidget(self._make_quick_btn("Kunci PC", self._action_lock_pc))
-        act_row.addWidget(self._make_quick_btn("Setelan", self.settings_requested.emit))
-        right_util.addLayout(act_row)
+        self.tools_subpanel = NotchToolsSubpanel(self)
+        self.tools_subpanel.snap_requested.connect(self._snap_active_window)
+        self.tools_subpanel.camera_requested.connect(self._toggle_camera_mirror)
+        self.tools_subpanel.clean_lock_requested.connect(self._activate_clean_lock)
+        self.tools_subpanel.terminal_requested.connect(self._open_terminal_submode)
+        self.tools_subpanel.palette_requested.connect(self.open_command_palette)
+        right_util.addWidget(self.tools_subpanel)
 
         util_lay.addLayout(right_util, stretch=1)
         self.stack_container.addWidget(self.utility_page)
 
+        # --- Page 7: Embedded Notch Terminal ---
+        self.terminal_page = NotchTerminalWidget(self)
+        self.terminal_page.back_requested.connect(self._back_to_utility_submode)
+        self.stack_container.addWidget(self.terminal_page)
+
         self.stack_container.hide()
         self.root_layout.addWidget(self.stack_container, stretch=1)
+        self._sync_mic_state_ui()
 
     def _sync_header_side_widths(self):
-        """Menjaga keseimbangan simetris kiri-kanan agar jam/tab selalu 100% di tengah & teks tidak pernah kepotong."""
+        """Menjaga keseimbangan simetris kiri-kanan agar jam/tab selalu 100% di tengah & teks tidak terpotong."""
         if self.is_expanded:
-            self.left_header_widget.setFixedWidth(116)
-            self.right_header_widget.setFixedWidth(116)
-        elif self.mini_art.isVisible():
-            self.left_header_widget.setFixedWidth(98)
-            self.right_header_widget.setFixedWidth(98)
+            self.left_header_widget.setFixedWidth(122)
+            self.right_header_widget.setFixedWidth(122)
+        elif self.mini_art.isVisible() or self.live_badge.isVisible():
+            w = 116 if (self.mini_art.isVisible() and self.live_badge.isVisible()) else 104
+            self.left_header_widget.setFixedWidth(w)
+            self.right_header_widget.setFixedWidth(w)
         else:
-            self.left_header_widget.setFixedWidth(74)
-            self.right_header_widget.setFixedWidth(74)
-
-    def _make_quick_btn(self, label: str, slot) -> QPushButton:
-        btn = QPushButton(label)
-        btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        btn.setFixedHeight(26)
-        btn.setStyleSheet(f"""
-            QPushButton {{
-                background-color: rgba(255, 255, 255, 0.09);
-                border: 1px solid rgba(255, 255, 255, 0.13);
-                border-radius: 8px;
-                color: rgba(255, 255, 255, 0.90);
-                font-family: {FONT_FAMILY};
-                font-size: 10px;
-                font-weight: 600;
-                padding: 0 6px;
-            }}
-            QPushButton:hover {{
-                background-color: rgba(10, 132, 255, 0.78);
-                border-color: rgba(10, 132, 255, 0.95);
-                color: #FFFFFF;
-            }}
-        """)
-        btn.clicked.connect(slot)
-        return btn
+            has_priv = self.privacy_cam_dot.isVisible() or self.privacy_mic_dot.isVisible()
+            w = 88 if has_priv else 74
+            self.left_header_widget.setFixedWidth(w)
+            self.right_header_widget.setFixedWidth(w)
 
     # =========================================================================
-    # Animasi & Timers (Termasuk Slide-Up Tab-Aware Intellihide!)
+    # Animasi & Timers
     # =========================================================================
 
     def _init_animations(self):
@@ -844,9 +1000,9 @@ class LivingNotch(QWidget):
         show_content: bool = False,
     ):
         self.anim_group.stop()
-
         if show_content or target_slide_y >= -0.5:
             set_window_click_through(int(self.winId()), False)
+
         max_w = max(self._notch_w, target_w)
         max_h = max(self._notch_h, target_h)
         trans_x = int((self.width() - max_w) / 2.0)
@@ -854,7 +1010,7 @@ class LivingNotch(QWidget):
 
         if show_content and self.perf_profile["mode"] != "battery":
             curve = QEasingCurve(QEasingCurve.Type.OutBack)
-            curve.setOvershoot(0.42)
+            curve.setOvershoot(0.40)
         else:
             curve = QEasingCurve(QEasingCurve.Type.OutCubic)
 
@@ -901,24 +1057,112 @@ class LivingNotch(QWidget):
 
         self.hud_hide_timer = QTimer(self)
         self.hud_hide_timer.setSingleShot(True)
-        self.hud_hide_timer.setInterval(1500)
+        self.hud_hide_timer.setInterval(1700)
         self.hud_hide_timer.timeout.connect(self._dismiss_hud)
 
         self.stats_timer = QTimer(self)
         self.stats_timer.setInterval(1100)
         self.stats_timer.timeout.connect(self._refresh_utility_stats)
 
-        # Per-Monitor Tab Overlap & Fullscreen Watcher (anti-tutupi tab browser!)
+        # Sensor Privasi (Kamera/Mic) + Removable USB Drive (tiap ~2 detik, sangat ringan)
+        self.sensor_timer = QTimer(self)
+        self.sensor_timer.setInterval(2000)
+        self.sensor_timer.timeout.connect(self._poll_privacy_and_drives)
+        self.sensor_timer.start()
+
+        # Per-Monitor Tab Overlap & Fullscreen Watcher
         self.overlap_timer = QTimer(self)
         self.overlap_timer.setInterval(260)
         self.overlap_timer.timeout.connect(self._check_window_overlap_and_fullscreen)
         self.overlap_timer.start()
 
-        # Top-Bezel Edge Summon Watcher (hanya memicu jika kursor ditahan di y <= 2px selama ~240ms)
+        # Top-Bezel Edge Summon Watcher
         self.top_edge_timer = QTimer(self)
         self.top_edge_timer.setInterval(80)
         self.top_edge_timer.timeout.connect(self._check_top_bezel_summon)
         self.top_edge_timer.start()
+
+    # =========================================================================
+    # Download Alerts & Removable USB Drive Watcher & Privacy Dots
+    # =========================================================================
+
+    def _init_download_watcher(self):
+        dl_dir = os.path.expanduser(r"~\Downloads")
+        if os.path.isdir(dl_dir):
+            try:
+                self._known_downloads = set(os.listdir(dl_dir))
+                self.dl_watcher = QFileSystemWatcher([dl_dir], self)
+                self.dl_watcher.directoryChanged.connect(lambda _: QTimer.singleShot(700, self._check_new_downloads))
+            except Exception:
+                self.dl_watcher = None
+
+    def _check_new_downloads(self):
+        if not self.notch_cfg.get("download_alerts", True):
+            return
+        dl_dir = os.path.expanduser(r"~\Downloads")
+        if not os.path.isdir(dl_dir):
+            return
+        try:
+            cur = set(os.listdir(dl_dir))
+        except Exception:
+            return
+        new_files = cur - self._known_downloads
+        self._known_downloads = cur
+        for fn in sorted(new_files):
+            low = fn.lower()
+            if low.endswith((".crdownload", ".tmp", ".part", ".opdownload")) or fn.startswith("."):
+                continue
+            fpath = os.path.join(dl_dir, fn)
+            if os.path.exists(fpath):
+                self._pending_download_path = fpath
+                self.tray_page.add_files([fpath])
+                if not self._dnd_active:
+                    short = fn if len(fn) <= 18 else fn[:15] + "..."
+                    self._show_hud(
+                        "tray_shelf",
+                        f"Unduhan: {short}",
+                        1.0,
+                        "Selesai",
+                        QColor(52, 211, 153),
+                        action_label="Buka",
+                        action_cb=lambda p=fpath: os.startfile(p),
+                    )
+                break
+
+    def _poll_privacy_and_drives(self):
+        # 1. Privacy Dots (Kamera / Mikrofon)
+        mic_on, cam_on = get_privacy_indicator_state()
+        changed = (mic_on != self.privacy_mic_dot.isVisible()) or (cam_on != self.privacy_cam_dot.isVisible())
+        if changed:
+            self.privacy_cam_dot.setVisible(cam_on)
+            self.privacy_mic_dot.setVisible(mic_on)
+            self._sync_header_side_widths()
+
+        # 2. Removable USB Drives (One-Tap Eject)
+        if self.notch_cfg.get("usb_eject_alerts", True):
+            drives = list_removable_drives()
+            cur_letters = {d["letter"] for d in drives}
+            added = cur_letters - self._known_drives
+            self._known_drives = cur_letters
+            for lt in added:
+                drv = next((d for d in drives if d["letter"] == lt), None)
+                if drv and not self._dnd_active:
+                    self._show_hud(
+                        "lock",
+                        f"USB ({lt}:) {drv['label'][:12]}",
+                        1.0,
+                        "Siap",
+                        QColor(56, 189, 248),
+                        action_label="Eject",
+                        action_cb=lambda letter=lt: self._do_eject_drive(letter),
+                    )
+
+    def _do_eject_drive(self, letter: str):
+        ok = eject_removable_drive(letter)
+        if ok:
+            self._show_hud("lock", f"USB ({letter}:) Aman Dicabut", 1.0, "OK", QColor(52, 211, 153))
+        else:
+            self._show_hud("lock", f"USB ({letter}:) Sedang Dipakai", 1.0, "Sibuk", QColor(255, 159, 10))
 
     # =========================================================================
     # Tab-Aware Smart Intellihide & Top-Bezel Edge Summon
@@ -939,14 +1183,12 @@ class LivingNotch(QWidget):
             notch_h_phys=int((ch + 10) * dpr),
         )
 
-        # 1. Exclusive Fullscreen (F11 Video / Game)
         excl_fs = bool(state.get("is_exclusive_fullscreen", False)) and self.notch_cfg.get("hide_in_fullscreen", True)
         if excl_fs != self.is_hidden_fullscreen and not self.is_expanded and not self.is_pinned:
             self.is_hidden_fullscreen = excl_fs
             self.setWindowOpacity(0.0 if excl_fs else 1.0)
             self._apply_tight_or_hidden_mask()
 
-        # 2. Tab-Aware Intellihide (tidak pernah menutupi tab browser yang dimaksimalkan!)
         mode = self.notch_cfg.get("auto_hide_mode", "intellihide")
         if mode != "intellihide":
             self.is_tabs_covered = False
@@ -964,27 +1206,19 @@ class LivingNotch(QWidget):
             self._untuck_notch()
 
     def _tuck_up_notch(self):
-        """Meluncurkan Notch naik masuk ke bezel atas agar 100% tab browser di bawahnya bebas diklik."""
         self.is_tucked_up = True
         cw, ch = self._get_compact_target_size()
         self._animate_geometry(cw, ch, target_slide_y=-(ch + 6.0), duration=210, show_content=False)
 
     def _untuck_notch(self):
-        """Meluncurkan Notch turun kembali ke posisi MacBook Pro saat tidak menutupi tab."""
         self.is_tucked_up = False
         cw, ch = self._get_compact_target_size()
         self._animate_geometry(cw, ch, target_slide_y=0.0, duration=230, show_content=False)
 
     def _check_top_bezel_summon(self):
-        """
-        Saat Notch bersembunyi agar tidak menutupi tab browser:
-        Geser & tahan kursor ~240ms tepat di tepi paling atas-tengah layar (y <= 2px) untuk membuka Notch!
-        Klik cepat pada tab browser (y = 8..34px) TIDAK AKAN memicu Notch secara tidak sengaja!
-        """
         if not self.is_tucked_up or self.is_expanded or self.is_hidden_fullscreen:
             self._edge_dwell_ticks = 0
             return
-
         scr = self._get_target_screen()
         if not scr:
             return
@@ -992,14 +1226,9 @@ class LivingNotch(QWidget):
         cpos = QCursor.pos()
         center_x = geom.x() + geom.width() // 2
 
-        at_top_center_lip = (
-            abs(cpos.x() - center_x) <= 130
-            and geom.y() <= cpos.y() <= (geom.y() + 2)
-        )
+        at_top_center_lip = abs(cpos.x() - center_x) <= 130 and geom.y() <= cpos.y() <= (geom.y() + 2)
         if at_top_center_lip:
             self._edge_dwell_ticks += 1
-            # Jika tombol mouse sedang ditekan (misal menggeser tab browser), minta dwell lebih lama (480ms)
-            # agar drag tab browser tidak memicu Notch, namun drag-hold file ke atas tetap bisa membuka AirDrop Tray!
             btn_held = QApplication.mouseButtons() != Qt.MouseButton.NoButton
             needed_ticks = 6 if btn_held else 3
             if self._edge_dwell_ticks >= needed_ticks:
@@ -1009,13 +1238,21 @@ class LivingNotch(QWidget):
             self._edge_dwell_ticks = 0
 
     # =========================================================================
-    # Hardware HUD Pop-ups (Volume, Brightness, Power/Charging)
+    # Hardware HUD Pop-ups (Volume, Brightness, Battery, Caps Lock, Spectrum)
     # =========================================================================
 
     def _poll_hardware_hud(self):
+        # 1. Live Audio Spectrum peak feeding
+        if self.is_playing and self.notch_cfg.get("live_audio_spectrum", True):
+            pk = self.mixer_ctrl.get_master_peak()
+            self.waveform.set_live_level(pk)
+        else:
+            self.waveform.set_live_level(None)
+
         if not self.notch_cfg.get("show_hud_popups", True) or self.is_hidden_fullscreen:
             return
 
+        # 2. Volume HUD
         vol, muted = self.audio_ctrl.get_volume()
         if vol != self._last_vol or muted != self._last_muted:
             self._last_vol, self._last_muted = vol, muted
@@ -1028,28 +1265,81 @@ class LivingNotch(QWidget):
                     self._show_hud("volume_high", "Volume", vol / 100.0, f"{vol}%", QColor(255, 255, 255))
             return
 
+        # 3. Brightness HUD
         br = self.brightness_ctrl.get_brightness()
         if br is not None and self._last_bright is not None and br != self._last_bright:
             self._last_bright = br
             self.util_bright_slider.set_value(br)
             if not self.is_expanded:
                 self._show_hud("sun", "Layar", br / 100.0, f"{br}%", QColor(255, 214, 10))
+            return
 
-    def _show_hud(self, icon_type: str, label: str, ratio: float, val_txt: str, bar_color: QColor):
+        # 4. Caps Lock HUD (Zero keyboard hook!)
+        if self.notch_cfg.get("caps_lock_hud", True):
+            caps_now = get_caps_lock_state()
+            if caps_now != self._last_caps:
+                self._last_caps = caps_now
+                if not self.is_expanded and not self._dnd_active:
+                    self._show_hud(
+                        "lock",
+                        "Caps Lock AKTIF" if caps_now else "Caps Lock MATI",
+                        1.0 if caps_now else 0.0,
+                        "ABC" if caps_now else "abc",
+                        QColor(10, 132, 255) if caps_now else QColor(148, 163, 184),
+                    )
+
+    def _show_hud(
+        self,
+        icon_type: str,
+        label: str,
+        ratio: float,
+        val_txt: str,
+        bar_color: QColor,
+        action_label: str = "",
+        action_cb=None,
+    ):
+        hud_style = self.notch_cfg.get("hud_style", "in_notch")
+        if hud_style in ("edge_pill", "circular_gauge") and action_cb is None:
+            self.edge_hud.show_hud(hud_style, label, ratio, val_txt, bar_color, self._get_target_screen())
+            return
+
         self.is_hud_active = True
         self.hud_icon.set_icon_type(icon_type)
         self.hud_label.setText(label)
         self.hud_bar.set_fill_color(bar_color)
         self.hud_bar.set_progress(ratio)
         self.hud_val.setText(val_txt)
+
+        if action_label and action_cb:
+            self._hud_action_callback = action_cb
+            self.hud_action_btn.setText(action_label)
+            self.hud_action_btn.show()
+            self.hud_bar.hide()
+        else:
+            self._hud_action_callback = None
+            self.hud_action_btn.hide()
+            self.hud_bar.show()
+
         self.header_stack.setCurrentWidget(self.hud_header)
-        self._animate_geometry(HUD_W, HUD_H, target_slide_y=0.0, duration=210, show_content=False)
+        if not self.is_expanded:
+            self._animate_geometry(HUD_W, HUD_H, target_slide_y=0.0, duration=210, show_content=False)
         self.hud_hide_timer.start()
+
+    def _on_hud_action_clicked(self):
+        cb = self._hud_action_callback
+        self._dismiss_hud()
+        if callable(cb):
+            cb()
+
+    def _emit_notice_hud(self, title: str, subtitle: str):
+        if not self._dnd_active:
+            self._show_hud("tray_shelf", f"{title}: {subtitle[:16]}", 1.0, "OK", QColor(52, 211, 153))
 
     def _dismiss_hud(self):
         if not self.is_hud_active:
             return
         self.is_hud_active = False
+        self._hud_action_callback = None
         self.header_stack.setCurrentWidget(self.std_header)
         if not self.is_expanded:
             cw, ch = self._get_compact_target_size()
@@ -1059,67 +1349,354 @@ class LivingNotch(QWidget):
             self._animate_geometry(cw, ch, target_slide_y=target_y, duration=230, show_content=False)
 
     # =========================================================================
-    # Interaksi Tab, Media, Utility, & Drag-Drop File Shelf
+    # Navigasi Tab, Live Activities, Notchy Actions, & Developer Local HTTP API
     # =========================================================================
 
     def _get_compact_target_size(self) -> tuple[float, float]:
+        if self._peek_active and self.is_playing:
+            return COMPACT_ACTIVITY_W, COMPACT_ACTIVITY_H
+        if self.live_badge.isVisible() and (self.is_playing and self.has_media):
+            return COMPACT_ACTIVITY_W, COMPACT_ACTIVITY_H
         if self.is_playing and self.has_media:
+            return COMPACT_MUSIC_W, COMPACT_MUSIC_H
+        if self.live_badge.isVisible():
             return COMPACT_MUSIC_W, COMPACT_MUSIC_H
         return COMPACT_W, COMPACT_H
 
     def _get_expanded_target_size(self) -> tuple[float, float]:
         if self.active_tab == "tray":
             return TRAY_W, TRAY_H
+        elif self.active_tab == "clipboard":
+            return CLIP_W, CLIP_H
+        elif self.active_tab == "focus":
+            return FOCUS_W, FOCUS_H
         elif self.active_tab == "utility":
+            if self.util_submode == "terminal":
+                return UTILITY_W, UTILITY_H
             return UTILITY_W, UTILITY_H
         else:
             if self.music_submode == "lyrics":
                 return LYRICS_W, LYRICS_H
+            if self.music_submode == "mixer":
+                return MIXER_W, MIXER_H
             return MUSIC_W, MUSIC_H
 
     def _switch_tab(self, tab_name: str):
         self.active_tab = tab_name
         self.tab_btn_music.set_active(tab_name == "music")
         self.tab_btn_tray.set_active(tab_name == "tray")
+        self.tab_btn_clip.set_active(tab_name == "clipboard")
+        self.tab_btn_focus.set_active(tab_name == "focus")
         self.tab_btn_util.set_active(tab_name == "utility")
 
         if tab_name == "music":
-            self.stack_container.setCurrentWidget(
-                self.lyrics_page if self.music_submode == "lyrics" else self.music_page
-            )
             if self.music_submode == "lyrics":
+                self.stack_container.setCurrentWidget(self.lyrics_page)
                 self.lyrics_widget.sync_time(self.last_position)
+            elif self.music_submode == "mixer":
+                self.stack_container.setCurrentWidget(self.mixer_page)
+                self.mixer_page.refresh_sessions()
+            else:
+                self.stack_container.setCurrentWidget(self.music_page)
             self.stats_timer.stop()
         elif tab_name == "tray":
             self.stack_container.setCurrentWidget(self.tray_page)
             self.stats_timer.stop()
+        elif tab_name == "clipboard":
+            self.stack_container.setCurrentWidget(self.clip_page)
+            self.stats_timer.stop()
+        elif tab_name == "focus":
+            self.stack_container.setCurrentWidget(self.focus_page)
+            self.stats_timer.stop()
         elif tab_name == "utility":
-            self.stack_container.setCurrentWidget(self.utility_page)
-            self._refresh_utility_stats()
-            if not self.stats_timer.isActive():
-                self.stats_timer.start()
+            if self.util_submode == "terminal":
+                self.stack_container.setCurrentWidget(self.terminal_page)
+                self.terminal_page.ensure_started()
+                self.stats_timer.stop()
+            else:
+                self.stack_container.setCurrentWidget(self.utility_page)
+                self._refresh_utility_stats()
+                self.tools_subpanel.refresh_ai_badge()
+                if not self.stats_timer.isActive():
+                    self.stats_timer.start()
 
         if self.is_expanded:
             tw, th = self._get_expanded_target_size()
             self._animate_geometry(tw, th, target_slide_y=0.0, duration=260, show_content=True)
 
     def _toggle_lyrics_submode(self):
-        self.music_submode = "lyrics" if self.music_submode == "music" else "music"
+        self.music_submode = "lyrics" if self.music_submode != "lyrics" else "music"
         self._switch_tab("music")
 
+    def _open_mixer_submode(self):
+        self.music_submode = "mixer" if self.music_submode != "mixer" else "music"
+        self.btn_goto_mixer.set_active(self.music_submode == "mixer")
+        self._switch_tab("music")
+
+    def _back_to_music_submode(self):
+        self.music_submode = "music"
+        self.btn_goto_mixer.set_active(False)
+        self._switch_tab("music")
+
+    def _open_terminal_submode(self):
+        self.util_submode = "terminal"
+        self._switch_tab("utility")
+
+    def _back_to_utility_submode(self):
+        self.util_submode = "main"
+        self._switch_tab("utility")
+
     def _refresh_utility_stats(self):
-        if not self.is_expanded or self.active_tab != "utility":
+        if not self.is_expanded or self.active_tab != "utility" or self.util_submode != "main":
             self.stats_timer.stop()
             return
         st = self.stats_monitor.sample()
         self.cpu_pill.setText(f"CPU  {st['cpu_pct']}%")
         self.ram_pill.setText(f"RAM  {st['ram_pct']}% ({st['ram_used_gb']:.1f}G)")
+        rx, tx = self.net_monitor.sample_kbps()
+        self.tools_subpanel.net_pill.setText(f"↓ {rx:.0f}  ↑ {tx:.0f} KB/s")
+        self.tools_subpanel.weather_pill.setText(self._weather_text)
         vol, muted = self.audio_ctrl.get_volume()
         self.util_vol_slider.set_value(vol, muted)
         br = self.brightness_ctrl.get_brightness()
         if br is not None:
             self.util_bright_slider.set_hw_supported(True)
             self.util_bright_slider.set_value(br)
+
+    def _fetch_weather_async(self):
+        def _run():
+            try:
+                req = urllib.request.Request(
+                    "https://wttr.in/?format=%t+%C",
+                    headers={"User-Agent": "NusaNotch/1.0"},
+                )
+                with urllib.request.urlopen(req, timeout=4.5) as resp:
+                    txt = resp.read().decode("utf-8", errors="ignore").strip()
+                if txt and len(txt) < 34:
+                    self._weather_text = txt
+            except Exception:
+                self._weather_text = "Cuaca: Offline"
+        threading.Thread(target=_run, daemon=True).start()
+
+    # =========================================================================
+    # Handlers Fitur Notchy (Mic Mute, Keep Awake, Mascot Timer, Capture, Tools)
+    # =========================================================================
+
+    def _persist_notch_field(self, key: str, value):
+        self.notch_cfg[key] = value
+        self.nusa_config["notch"] = self.notch_cfg
+        save_nusa_config(self.nusa_config)
+
+    def _on_snippets_changed(self, snippets: list):
+        self._persist_notch_field("snippets", snippets)
+
+    def _on_focus_timer_tick(self, txt: str):
+        self._active_timer_text = txt
+        if txt == "SELESAI!":
+            self._refresh_live_badge()
+            self._show_hud("sun", "Timer Fokus Selesai!", 1.0, "00:00", QColor(52, 211, 153))
+            return
+        self._refresh_live_badge()
+
+    def _on_keep_awake_toggled(self, enabled: bool):
+        self.keep_awake_ctrl.set_active(enabled)
+        self._refresh_live_badge()
+        self._emit_notice_hud("Keep Awake", "AKTIF" if enabled else "Nonaktif")
+
+    def _on_dnd_toggled(self, enabled: bool):
+        self._dnd_active = enabled
+        self._refresh_live_badge()
+
+    def _refresh_live_badge(self):
+        mascot_map = {"orb": "●", "cat": "🐱", "rocket": "🚀", "spark": "✦"}
+        m_sym = mascot_map.get(self.notch_cfg.get("timer_mascot", "orb"), "●")
+        parts = []
+        if self._active_timer_text:
+            parts.append(f"{m_sym}{self._active_timer_text}")
+        elif self.keep_awake_ctrl.active:
+            parts.append("☕")
+        if self._dnd_active:
+            parts.append("☾")
+        txt = " ".join(parts)
+        self.live_badge.setText(txt)
+        self.live_badge.setVisible(bool(txt))
+        self._sync_header_side_widths()
+
+    def _toggle_global_mic_mute(self):
+        _, muted = self.mic_ctrl.toggle_mute()
+        self._sync_mic_state_ui()
+        if not self.is_expanded:
+            self._show_hud(
+                "mic_mute" if muted else "mic",
+                "Mikrofon DIBISUKAN" if muted else "Mikrofon AKTIF",
+                0.0 if muted else 1.0,
+                "Muted" if muted else "Aktif",
+                QColor(255, 69, 58) if muted else QColor(52, 211, 153),
+            )
+
+    def _sync_mic_state_ui(self):
+        _, muted = self.mic_ctrl.get_volume()
+        self.m1_btn_mic.set_icon_type("mic_mute" if muted else "mic")
+        self.m1_btn_mic.set_active(muted)
+        self.focus_page.set_mic_muted_ui(muted)
+
+    def _open_teleprompter(self, script_txt: str):
+        self.teleprompter_popup.show_script(script_txt, self._get_target_screen())
+
+    def _toggle_camera_mirror(self):
+        self.camera_popup.toggle_at_screen(self._get_target_screen())
+
+    def _activate_clean_lock(self):
+        self._collapse_notch(force=True)
+        self.clean_lock_overlay.activate_clean_mode(self._get_target_screen())
+
+    def _action_capture_area(self):
+        self._collapse_notch(force=True)
+        QTimer.singleShot(140, lambda: self.capture_overlay.start_capture(self._get_target_screen()))
+
+    def _on_screen_captured(self, img_path: str):
+        self.tray_page.add_files([img_path])
+        self._show_hud(
+            "snip",
+            "Tangkapan Disimpan ke Shelf",
+            1.0,
+            "PNG",
+            QColor(56, 189, 248),
+            action_label="Pin Float",
+            action_cb=lambda p=img_path: self._action_pin_capture_card(p),
+        )
+
+    def _action_pin_capture_card(self, img_path: str):
+        if os.path.exists(img_path):
+            card = PinnedCaptureCard(img_path)
+            scr = self._get_target_screen()
+            if scr:
+                g = scr.geometry()
+                card.move(g.x() + g.width() - card.width() - 32, g.y() + 64)
+            card.show()
+            self._pinned_capture_cards.append(card)
+
+    def _action_eyedropper(self):
+        self._collapse_notch(force=True)
+        QTimer.singleShot(140, lambda: self.eyedropper_overlay.start_capture(self._get_target_screen()))
+
+    def _on_color_picked(self, hex_code: str):
+        self._show_hud("palette", f"Warna Disalin: {hex_code}", 1.0, hex_code, QColor(hex_code))
+
+    def _snap_active_window(self, zone: str):
+        if not IS_WINDOWS:
+            return
+        running = self.win_manager.scan_running_apps(os.getpid())
+        for _, data in running.items():
+            for w in data.get("windows", []):
+                if not w.get("minimized") and w.get("hwnd"):
+                    snap_window(w["hwnd"], zone)
+                    self._emit_notice_hud("Window Snap", zone.title())
+                    return
+
+    def open_command_palette(self):
+        self.cmd_palette.show_palette(self._get_target_screen())
+
+    def _handle_palette_command(self, code: str):
+        if code.startswith("tab:"):
+            t = code[4:]
+            if t == "mixer":
+                self.music_submode = "mixer"
+                t = "music"
+            self._expand_notch()
+            self._switch_tab(t)
+        elif code.startswith("snap:"):
+            self._snap_active_window(code[5:])
+        elif code == "act:capture":
+            self._action_capture_area()
+        elif code == "act:eyedropper":
+            self._action_eyedropper()
+        elif code == "act:camera":
+            self._toggle_camera_mirror()
+        elif code == "act:caffeine":
+            self.focus_page.b_caffeine.click()
+        elif code == "act:mic_mute":
+            self._toggle_global_mic_mute()
+        elif code == "act:terminal":
+            self._expand_notch()
+            self._open_terminal_submode()
+        elif code == "act:clean_lock":
+            self._activate_clean_lock()
+        elif code == "act:settings":
+            self.settings_requested.emit()
+
+    # =========================================================================
+    # Local Developer HTTP API (127.0.0.1:9999 - Opt-In, Non-Blocking Daemon)
+    # =========================================================================
+
+    def _manage_dev_api_server(self):
+        enabled = bool(self.notch_cfg.get("dev_api_enabled", False))
+        if enabled and self._dev_http_server is None:
+            notch_ref = self
+
+            class _Handler(BaseHTTPRequestHandler):
+                def log_message(self, format, *args):
+                    pass
+
+                def do_GET(self):
+                    if self.path == "/status":
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.end_headers()
+                        payload = json.dumps({
+                            "battery": notch_ref.battery_pct,
+                            "playing": notch_ref.is_playing,
+                            "title": notch_ref.current_title,
+                        }).encode("utf-8")
+                        self.wfile.write(payload)
+                    else:
+                        self.send_response(404)
+                        self.end_headers()
+
+                def do_POST(self):
+                    token = notch_ref.notch_cfg.get("dev_api_token", "nusa-local-dev")
+                    auth = self.headers.get("Authorization", "")
+                    if token and auth != f"Bearer {token}":
+                        self.send_response(401)
+                        self.end_headers()
+                        return
+                    length = int(self.headers.get("Content-Length", 0) or 0)
+                    raw = self.rfile.read(min(length, 16384))
+                    try:
+                        data = json.loads(raw.decode("utf-8"))
+                        title = str(data.get("title", "Notch API"))[:36]
+                        val_txt = str(data.get("text", "OK"))[:12]
+                        prog = float(data.get("progress", 1.0))
+                        notch_ref.external_island_signal.emit(title, val_txt, prog)
+                        self.send_response(200)
+                    except Exception:
+                        self.send_response(400)
+                    self.end_headers()
+
+            try:
+                srv = HTTPServer(("127.0.0.1", 9999), _Handler)
+                self._dev_http_server = srv
+                threading.Thread(target=srv.serve_forever, daemon=True).start()
+            except Exception:
+                self._dev_http_server = None
+        elif (not enabled) and self._dev_http_server is not None:
+            self._stop_dev_api_server()
+
+    def _stop_dev_api_server(self):
+        if self._dev_http_server is not None:
+            try:
+                self._dev_http_server.shutdown()
+                self._dev_http_server.server_close()
+            except Exception:
+                pass
+            self._dev_http_server = None
+
+    def _on_external_island(self, title: str, val_txt: str, prog: float):
+        self._show_hud("sun", title, max(0.0, min(1.0, prog)), val_txt, QColor(56, 189, 248))
+
+    # =========================================================================
+    # Media, Battery, Sliders, & Shelf Slots
+    # =========================================================================
 
     def _on_util_volume_changed(self, pct: int):
         self._last_vol = pct
@@ -1141,21 +1718,8 @@ class LivingNotch(QWidget):
         self.worker.seek_to_ratio(ratio)
 
     def _on_shelf_files_changed(self, count: int):
-        self.tab_btn_tray.setText(f"Tray ({count})" if count > 0 else "Tray")
-
-    def _action_screenshot(self):
-        self._collapse_notch(force=True)
-        try:
-            os.startfile("ms-screenclip:")
-        except Exception:
-            try:
-                subprocess.Popen("snippingtool.exe", shell=True)
-            except Exception:
-                pass
-
-    def _action_lock_pc(self):
-        if IS_WINDOWS:
-            ctypes.windll.user32.LockWorkStation()
+        self.tab_btn_tray.setText(f"Shelf ({count})" if count > 0 else "Shelf")
+        self._persist_notch_field("shelf_files", list(self.tray_page.staged_files))
 
     def _on_accent_color_changed(self, color: QColor):
         self.accent_color = QColor(color)
@@ -1166,6 +1730,14 @@ class LivingNotch(QWidget):
         self.battery_pct = percent
         chg_icon = "⚡" if is_charging else ""
         self.battery_label.setText(f"{chg_icon}{percent}%")
+
+        target_full = int(self.notch_cfg.get("full_charge_target", 95))
+        if not is_charging:
+            self._full_charge_notified = False
+        elif percent >= target_full and not self._full_charge_notified:
+            self._full_charge_notified = True
+            if self.notch_cfg.get("show_hud_popups", True) and not self.is_expanded:
+                self._show_hud("sun", f"Baterai Mencapai Target ({percent}%)", percent / 100.0, "Cabut", QColor(52, 211, 153))
 
         if self._prev_charging is not None and self._prev_charging != is_charging:
             if self.notch_cfg.get("show_hud_popups", True) and not self.is_expanded:
@@ -1181,15 +1753,13 @@ class LivingNotch(QWidget):
         return f"{s // 60:02d}:{s % 60:02d}"
 
     def _update_clock(self):
-        now = datetime.now()
-        t_str = now.strftime("%H:%M")
+        t_str = datetime.now().strftime("%H:%M")
         if t_str != self._last_clock_txt:
             self._last_clock_txt = t_str
             self.header_date_time.setText(f"<b>{t_str}</b>")
             self.expanded_clock.setText(t_str)
 
     def _on_media_updated(self, info: dict):
-        was_playing = self.is_playing
         self.has_media = bool(info.get("has_media", True)) and info.get("title") != "Tidak ada musik"
         self.is_playing = bool(info.get("is_playing", False))
         self.last_position = float(info.get("position", 0.0))
@@ -1201,7 +1771,6 @@ class LivingNotch(QWidget):
         self.mini_art.setVisible(self.is_playing and self.has_media and not self.is_expanded)
         self._sync_header_side_widths()
 
-        # Pastikan lebar kapsul compact SELALU sinkron dengan visibilitas mini_art (anti-clipping 100%!)
         if not self.is_expanded and not self.is_hud_active:
             cw, ch = self._get_compact_target_size()
             target_y = -(ch + 6.0) if self.is_tucked_up else 0.0
@@ -1211,6 +1780,7 @@ class LivingNotch(QWidget):
         play_icon = "pause" if self.is_playing else "play"
         self.m1_btn_play.set_icon_type(play_icon)
         self.m2_btn_play.set_icon_type(play_icon)
+        self.pk_play.set_icon_type(play_icon)
 
         elapsed = self.last_position
         remaining = max(0.0, self.track_duration - elapsed)
@@ -1252,7 +1822,7 @@ class LivingNotch(QWidget):
         self.mini_art.set_artwork(img_bytes, self.current_title)
 
     # =========================================================================
-    # Expand / Collapse / Pin / Watchdog / Drag & Drop Events
+    # Expand / Collapse / Peek / Pin / Watchdog / Drag & Drop Events
     # =========================================================================
 
     def _toggle_pin(self):
@@ -1268,25 +1838,32 @@ class LivingNotch(QWidget):
     def _expand_notch(self):
         self.hud_hide_timer.stop()
         self.is_hud_active = False
-        self.is_tucked_up = False
+        self._peek_active = False
+        self.peek_bar.hide()
         self.header_stack.setCurrentWidget(self.std_header)
 
+        self.is_tucked_up = False
         self.is_expanded = True
         self.mini_art.hide()
         self.header_date_time.hide()
         self.tab_capsule.show()
         self.expanded_clock.show()
+        self.btn_palette.show()
         self.btn_settings.show()
         self._sync_header_side_widths()
         self.waveform.setVisible(self.is_playing)
         self.stack_container.show()
 
-        if self.active_tab == "utility":
+        if self.active_tab == "utility" and self.util_submode == "main":
             self._refresh_utility_stats()
+            self.tools_subpanel.refresh_ai_badge()
             if not self.stats_timer.isActive():
                 self.stats_timer.start()
-        elif self.active_tab == "music" and self.music_submode == "lyrics":
-            self.lyrics_widget.sync_time(self.last_position)
+        elif self.active_tab == "music":
+            if self.music_submode == "lyrics":
+                self.lyrics_widget.sync_time(self.last_position)
+            elif self.music_submode == "mixer":
+                self.mixer_page.refresh_sessions()
 
         tw, th = self._get_expanded_target_size()
         self._animate_geometry(tw, th, target_slide_y=0.0, duration=280, show_content=True)
@@ -1297,7 +1874,7 @@ class LivingNotch(QWidget):
     def _collapse_notch(self, force: bool = False):
         if self.is_pinned and not force:
             return
-        if not self.is_expanded:
+        if not self.is_expanded and not self._peek_active:
             return
 
         if not force:
@@ -1306,13 +1883,16 @@ class LivingNotch(QWidget):
                 return
 
         self.is_expanded = False
+        self._peek_active = False
         self.stats_timer.stop()
         self.watchdog_timer.stop()
         self.stack_container.hide()
 
+        self.peek_bar.hide()
         self.tab_capsule.hide()
         self.header_date_time.show()
         self.expanded_clock.hide()
+        self.btn_palette.hide()
         self.btn_settings.hide()
         self.waveform.show()
         self.mini_art.setVisible(self.is_playing and self.has_media)
@@ -1325,7 +1905,7 @@ class LivingNotch(QWidget):
         self._animate_geometry(cw, ch, target_slide_y=target_y, duration=240, show_content=False)
 
     def _watchdog_check(self):
-        if self.is_expanded and not self.is_pinned:
+        if (self.is_expanded or self._peek_active) and not self.is_pinned:
             local_pos = self.mapFromGlobal(QCursor.pos())
             if not self._get_pill_rect().adjusted(-10, -8, 10, 10).contains(QPointF(local_pos)):
                 if not self.collapse_timer.isActive():
@@ -1344,7 +1924,10 @@ class LivingNotch(QWidget):
                 child = self.childAt(event.pos())
                 interactive = (QPushButton, MediaIconButton, SmoothProgressBar, MacCapsuleSlider, MacCalendarWidget)
                 if not isinstance(child, interactive):
-                    self._toggle_pin()
+                    if not self.is_expanded:
+                        self._expand_notch()
+                    else:
+                        self._toggle_pin()
                     return
         super().mousePressEvent(event)
 
@@ -1353,7 +1936,17 @@ class LivingNotch(QWidget):
             return
         self.collapse_timer.stop()
         if not self.is_expanded:
-            self._expand_notch()
+            if self.notch_cfg.get("peek_on_hover", True) and self.is_playing and self.has_media:
+                # Peek-on-Hover: tampilkan kontrol playback inline, klik "Buka" / badan pill untuk expand penuh!
+                self._peek_active = True
+                self.header_date_time.hide()
+                self.peek_bar.show()
+                cw, ch = self._get_compact_target_size()
+                self._animate_geometry(cw, ch, target_slide_y=0.0, duration=180, show_content=False)
+                if not self.watchdog_timer.isActive():
+                    self.watchdog_timer.start()
+            else:
+                self._expand_notch()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
@@ -1384,13 +1977,9 @@ class LivingNotch(QWidget):
         menu = QMenu(self)
         menu.setStyleSheet(f"""
             QMenu {{
-                background-color: #12141C;
-                color: #FFFFFF;
-                border: 1px solid rgba(255, 255, 255, 0.14);
-                border-radius: 12px;
-                padding: 6px;
-                font-family: {FONT_FAMILY};
-                font-size: 11px;
+                background-color: #12141C; color: #FFFFFF;
+                border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 12px;
+                padding: 6px; font-family: {FONT_FAMILY}; font-size: 11px;
             }}
             QMenu::item {{ padding: 6px 18px; border-radius: 6px; }}
             QMenu::item:selected {{ background-color: #0A84FF; }}
@@ -1401,29 +1990,44 @@ class LivingNotch(QWidget):
         pin_act.triggered.connect(self._toggle_pin)
         menu.addAction(pin_act)
 
-        tab_music = QAction("Tab Musik & Lirik", self)
-        tab_music.triggered.connect(lambda: (self._switch_tab("music"), self._expand_notch()))
-        menu.addAction(tab_music)
-
-        tab_tray = QAction("Tab AirDrop File Shelf", self)
-        tab_tray.triggered.connect(lambda: (self._switch_tab("tray"), self._expand_notch()))
-        menu.addAction(tab_tray)
-
-        tab_cal = QAction("Tab Kalender & Sistem", self)
-        tab_cal.triggered.connect(lambda: (self._switch_tab("utility"), self._expand_notch()))
-        menu.addAction(tab_cal)
+        pal_act = QAction("Command Palette (Ctrl+Shift+K)", self)
+        pal_act.triggered.connect(self.open_command_palette)
+        menu.addAction(pal_act)
 
         menu.addSeparator()
+        for title, tab in (
+            ("Tab Musik & Sound Mixer", "music"),
+            ("Tab File Shelf & Converter", "tray"),
+            ("Tab Clipboard & Snippets", "clipboard"),
+            ("Tab Fokus, Pomodoro & Catatan", "focus"),
+            ("Tab Kalender, Kamera & Alat", "utility"),
+        ):
+            act = QAction(title, self)
+            act.triggered.connect(lambda checked=False, t=tab: (self._switch_tab(t), self._expand_notch()))
+            menu.addAction(act)
 
-        reset_sync = QAction("Reset Offset Lirik (0s)", self)
-        reset_sync.triggered.connect(self.worker.reset_lyric_timer)
-        menu.addAction(reset_sync)
+        menu.addSeparator()
+        snip_act = QAction("Ambil Screenshot Area ke Shelf", self)
+        snip_act.triggered.connect(self._action_capture_area)
+        menu.addAction(snip_act)
 
+        eye_act = QAction("Ambil Warna Layar (Eyedropper)", self)
+        eye_act.triggered.connect(self._action_eyedropper)
+        menu.addAction(eye_act)
+
+        cam_act = QAction("Buka Camera Mirror", self)
+        cam_act.triggered.connect(self._toggle_camera_mirror)
+        menu.addAction(cam_act)
+
+        clean_act = QAction("Mode Bersihkan Layar & Keyboard", self)
+        clean_act.triggered.connect(self._activate_clean_lock)
+        menu.addAction(clean_act)
+
+        menu.addSeparator()
         cfg_act = QAction("⚙ Pengaturan Nusa macOS...", self)
         cfg_act.triggered.connect(self.settings_requested.emit)
         menu.addAction(cfg_act)
 
-        menu.addSeparator()
         quit_act = QAction("Keluar dari Nusa", self)
         quit_act.triggered.connect(QApplication.instance().quit)
         menu.addAction(quit_act)
@@ -1436,7 +2040,6 @@ class LivingNotch(QWidget):
 
     @staticmethod
     def _build_mac_notch_path(x: float, y: float, w: float, h: float, ear_r: float, corner_r: float) -> QPainterPath:
-        """Geometri autentik Notch MacBook Pro dengan dukungan offset vertikal y (slide-up)."""
         corner_r = min(corner_r, max(4.0, h - ear_r - 2.0))
         path = QPainterPath()
         path.moveTo(x, y)
