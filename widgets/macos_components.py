@@ -357,7 +357,7 @@ class _ShelfFileChip(QFrame):
         top_bar.addWidget(badge)
         top_bar.addStretch()
         btn_del = MediaIconButton("close_x", size=14, parent=self)
-        btn_del.setToolTip(tr("shelf_remove_tip"))
+        btn_del.setToolTip("Hapus dari Shelf")
         btn_del.clicked.connect(lambda: self.remove_requested.emit(self.file_path))
         top_bar.addWidget(btn_del)
         layout.addLayout(top_bar)
@@ -376,7 +376,7 @@ class _ShelfFileChip(QFrame):
         base = os.path.basename(file_path)
         short = base if len(base) <= 13 else base[:10] + "..."
         name_lbl = QLabel(short)
-        name_lbl.setToolTip(tr("shelf_chip_tip", path=file_path))
+        name_lbl.setToolTip(f"{file_path}\nKlik kanan untuk Konversi / Zip / Pin Float")
         name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         name_lbl.setFont(QFont(UI_FONT, 7, QFont.Weight.Medium))
         name_lbl.setStyleSheet(f"color: rgba(255, 255, 255, 0.88); font-family: {FONT_FAMILY}; background: transparent; border: none;")
@@ -390,33 +390,33 @@ class _ShelfFileChip(QFrame):
             QMenu::item {{ padding: 5px 14px; border-radius: 6px; }}
             QMenu::item:selected {{ background-color: #0A84FF; }}
         """)
-        act_open = QAction(tr("shelf_open_file"), self)
+        act_open = QAction("Buka File", self)
         act_open.triggered.connect(lambda: os.startfile(self.file_path))
         menu.addAction(act_open)
 
         if ext in self.IMAGE_EXTS:
-            act_pin = QAction(tr("shelf_pin_float"), self)
+            act_pin = QAction("📌 Pin Melayang di Atas Layar", self)
             act_pin.triggered.connect(lambda: self.pin_image_requested.emit(self.file_path))
             menu.addAction(act_pin)
 
-            conv_menu = menu.addMenu(tr("shelf_convert_menu"))
+            conv_menu = menu.addMenu("🖼 Konversi Gambar Offline ke...")
             conv_menu.setStyleSheet(menu.styleSheet())
             for fmt in ("PNG", "JPG", "WEBP", "BMP", "ICO", "PDF"):
-                act_f = QAction(tr("shelf_save_as", ext=fmt.lower()), self)
+                act_f = QAction(f"Simpan sebagai .{fmt.lower()}", self)
                 act_f.triggered.connect(lambda checked=False, f=fmt: self._convert_image(f))
                 conv_menu.addAction(act_f)
 
         if ext == ".zip":
-            act_unzip = QAction(tr("shelf_unzip"), self)
+            act_unzip = QAction("📦 Ekstrak Arsip (.zip) di Sini", self)
             act_unzip.triggered.connect(self._unzip_file)
             menu.addAction(act_unzip)
         else:
-            act_zip = QAction(tr("shelf_zip"), self)
+            act_zip = QAction("🗜 Kompres jadi .zip", self)
             act_zip.triggered.connect(self._zip_single)
             menu.addAction(act_zip)
 
         menu.addSeparator()
-        act_rem = QAction(tr("shelf_remove_tip"), self)
+        act_rem = QAction("Hapus dari Shelf", self)
         act_rem.triggered.connect(lambda: self.remove_requested.emit(self.file_path))
         menu.addAction(act_rem)
         menu.exec(event.globalPos())
@@ -553,7 +553,7 @@ class AirDropShelfWidget(QWidget):
         self.btn_capture.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.btn_capture.setFixedHeight(20)
         self.btn_capture.setStyleSheet(pill_ss)
-        self.btn_capture.setToolTip(tr("shelf_capture_tip"))
+        self.btn_capture.setToolTip("Ambil Screenshot & simpan otomatis ke Shelf")
         self.btn_capture.clicked.connect(self.capture_requested.emit)
         hdr.addWidget(self.btn_capture)
 
@@ -561,7 +561,7 @@ class AirDropShelfWidget(QWidget):
         self.btn_eyedrop.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.btn_eyedrop.setFixedHeight(20)
         self.btn_eyedrop.setStyleSheet(pill_ss)
-        self.btn_eyedrop.setToolTip(tr("shelf_eyedrop_tip"))
+        self.btn_eyedrop.setToolTip("Ambil kode warna Hex piksel mana saja di layar")
         self.btn_eyedrop.clicked.connect(self.eyedropper_requested.emit)
         hdr.addWidget(self.btn_eyedrop)
 
@@ -629,9 +629,7 @@ class AirDropShelfWidget(QWidget):
 
     def apply_language(self):
         self.btn_capture.setText(tr("btn_capture"))
-        self.btn_capture.setToolTip(tr("shelf_capture_tip"))
         self.btn_eyedrop.setText(tr("btn_eyedrop"))
-        self.btn_eyedrop.setToolTip(tr("shelf_eyedrop_tip"))
         self.btn_zip_all.setText(tr("btn_zip_all"))
         self.btn_clear.setText(tr("btn_clear"))
         self.empty_placeholder.setText(tr("shelf_empty"))
@@ -639,7 +637,6 @@ class AirDropShelfWidget(QWidget):
             self.lbl_title.setText(tr("shelf_header"))
         else:
             self.lbl_title.setText(tr("shelf_count", n=len(self.staged_files)))
-            self._rebuild_chips()
 
     def zip_all_files(self):
         if not self.staged_files:

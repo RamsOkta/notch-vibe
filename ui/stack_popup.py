@@ -202,7 +202,7 @@ class DownloadsStackPopup(QWidget):
     def refresh_files(self):
         self.file_list.clear()
         if not os.path.isdir(self.downloads_dir):
-            self.lbl_count.setText(tr("stack_missing"))
+            self.lbl_count.setText("Folder tidak ditemukan")
             return
 
         entries = []
@@ -221,10 +221,10 @@ class DownloadsStackPopup(QWidget):
 
         entries.sort(key=lambda x: x[0], reverse=True)
         top_entries = entries[:14]
-        self.lbl_count.setText(tr("stack_items", n=len(entries)))
+        self.lbl_count.setText(f"{len(entries)} item")
 
         if not top_entries:
-            empty_item = QListWidgetItem(tr("stack_empty"))
+            empty_item = QListWidgetItem("Folder Unduhan masih kosong")
             empty_item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.file_list.addItem(empty_item)
             return
@@ -233,7 +233,7 @@ class DownloadsStackPopup(QWidget):
             short = name if len(name) <= 30 else name[:27] + "..."
             meta = "Folder" if is_dir else _fmt_size(size_b)
             item = QListWidgetItem(f"{short}  ·  {meta}")
-            item.setToolTip(tr("stack_item_tip", name=name))
+            item.setToolTip(f"{name}\nSeret keluar untuk kirim, atau klik untuk membuka.")
             item.setData(Qt.ItemDataRole.UserRole, path)
             try:
                 pix = self.icon_provider.icon(QFileInfo(path)).pixmap(48, 48)
