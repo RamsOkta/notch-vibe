@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.config import FONT_FAMILY, UI_FONT, get_theme
+from core.i18n import tr
 
 
 def _fmt_size(num_bytes: int) -> str:
@@ -126,6 +127,10 @@ class DownloadsStackPopup(QWidget):
         lay.addWidget(self.btn_open_folder)
 
         root.addWidget(self.card)
+
+    def apply_language(self):
+        self.lbl_title.setText(tr("stack_title"))
+        self.btn_open_folder.setText(tr("stack_open"))
 
     def apply_theme(self, theme_key: str):
         self.theme_key = theme_key

@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.config import FONT_FAMILY, UI_FONT, MACOS_THEMES
+from core.i18n import LANGUAGE_OPTIONS, detect_system_language, set_app_language, tr
 from core.system_api import (
     detect_hardware_specs,
     find_default_pinned_apps,
@@ -134,11 +135,12 @@ class GedsSettingsDialog(QDialog):
 
     def __init__(self, current_config: dict, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Pengaturan Geds N&D (Notch & Dock)")
+        self.cfg = json.loads(json.dumps(current_config))
+        set_app_language(self.cfg.get("language", "auto"))
+        self.setWindowTitle(tr("set_title"))
         self.setFixedSize(720, 584)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
 
-        self.cfg = json.loads(json.dumps(current_config))
         dock_cfg = self.cfg.setdefault("dock", {})
         self.pinned_apps = [it for it in dock_cfg.get("items", []) if it.get("type") == "app"]
         self.icon_provider = QFileIconProvider()
@@ -250,7 +252,7 @@ class GedsSettingsDialog(QDialog):
 
         # --- SIDEBAR KIRI ---
         left_panel = QWidget()
-        left_panel.setFixedWidth(196)
+        left_panel.setFixedWidth(226)
         left_panel.setStyleSheet("background-color: #11131A;")
         lp_lay = QVBoxLayout(left_panel)
         lp_lay.setContentsMargins(0, 14, 0, 12)
@@ -267,19 +269,25 @@ class GedsSettingsDialog(QDialog):
 
         self.sidebar = QListWidget()
         self.sidebar.setObjectName("sidebar")
+        self.sidebar.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.sidebar.addItems([
-            "Desktop & Dock",
-            "Aplikasi Tersemat",
-            "Dynamic Notch",
-            "Performa & Layar",
+            tr("set_nav_dock"),
+            tr("set_nav_apps"),
+            tr("set_nav_notch"),
+            tr("set_nav_perf"),
         ])
         self.sidebar.currentRowChanged.connect(self._on_page_changed)
         lp_lay.addWidget(self.sidebar, stretch=1)
 
         specs = detect_hardware_specs()
-        spec_lbl = QLabel(f"Perangkat Terdeteksi:\n{specs['cpu_threads']} Thread CPU • {specs['ram_gb']} GB RAM")
-        spec_lbl.setStyleSheet("color: rgba(255,255,255,0.40); font-size: 10px; padding: 0 14px;")
-        lp_lay.addWidget(spec_lbl)
+        os_lang_names = {"id": "Bahasa Indonesia", "en": "English", "ja": "日本語"}
+        self._detected_os_lang = os_lang_names.get(detect_system_language(), "English")
+        self._specs = specs
+        self.spec_lbl = QLabel(
+            tr("set_detected_hw", threads=specs["cpu_threads"], ram=specs["ram_gb"], os_lang=self._detected_os_lang)
+        )
+        self.spec_lbl.setStyleSheet("color: rgba(255,255,255,0.40); font-size: 10px; padding: 0 14px;")
+        lp_lay.addWidget(self.spec_lbl)
 
         outer.addWidget(left_panel)
 
@@ -289,7 +297,7 @@ class GedsSettingsDialog(QDialog):
         rp_lay.setContentsMargins(20, 18, 20, 16)
         rp_lay.setSpacing(14)
 
-        self.page_title = QLabel("Desktop & Dock")
+        self.page_title = QLabel(tr("set_nav_dock"))
         self.page_title.setFont(QFont(UI_FONT, 15, QFont.Weight.Bold))
         self.page_title.setStyleSheet("color: #FFFFFF; background: transparent;")
         rp_lay.addWidget(self.page_title)
@@ -305,16 +313,16 @@ class GedsSettingsDialog(QDialog):
         # Footer Tombol
         footer = QHBoxLayout()
         footer.setSpacing(10)
-        self.btn_reset = QPushButton("Reset Default")
+        self.btn_reset = QPushButton(tr("set_reset"))
         self.btn_reset.clicked.connect(self._on_reset)
         footer.addWidget(self.btn_reset)
         footer.addStretch()
 
-        self.btn_cancel = QPushButton("Batal")
+        self.btn_cancel = QPushButton(tr("set_cancel"))
         self.btn_cancel.clicked.connect(self.reject)
         footer.addWidget(self.btn_cancel)
 
-        self.btn_save = QPushButton("Simpan && Terapkan")
+        self.btn_save = QPushButton(tr("set_save"))
         self.btn_save.setObjectName("btnPrimary")
         self.btn_save.clicked.connect(self._on_save)
         footer.addWidget(self.btn_save)
@@ -324,10 +332,33 @@ class GedsSettingsDialog(QDialog):
         self.sidebar.setCurrentRow(0)
 
     def _on_page_changed(self, row: int):
-        titles = ["Desktop & Dock", "Aplikasi Tersemat (Dock)", "MacBook Dynamic Notch", "Performa & Layar"]
+        titles = [tr("set_nav_dock"), tr("set_nav_apps"), tr("set_nav_notch"), tr("set_nav_perf")]
         if 0 <= row < len(titles):
             self.page_title.setText(titles[row])
             self.pages.setCurrentIndex(row)
+
+    def _refresh_dialog_language(self, lang_pref: str | None = None):
+        if lang_pref is not None:
+            set_app_language(lang_pref)
+        self.setWindowTitle(tr("set_title"))
+        nav_titles = [tr("set_nav_dock"), tr("set_nav_apps"), tr("set_nav_notch"), tr("set_nav_perf")]
+        for i, title in enumerate(nav_titles):
+            it = self.sidebar.item(i)
+            if it:
+                it.setText(title)
+        row = self.sidebar.currentRow()
+        if 0 <= row < len(nav_titles):
+            self.page_title.setText(nav_titles[row])
+        self.spec_lbl.setText(
+            tr("set_detected_hw", threads=self._specs["cpu_threads"], ram=self._specs["ram_gb"], os_lang=self._detected_os_lang)
+        )
+        self.btn_reset.setText(tr("set_reset"))
+        self.btn_cancel.setText(tr("set_cancel"))
+        self.btn_save.setText(tr("set_save"))
+
+    def reject(self):
+        set_app_language(self.cfg.get("language", "auto"))
+        super().reject()
 
     # --- PAGE 0: Desktop & Dock ---
     def _build_page_dock(self):
@@ -535,6 +566,15 @@ class GedsSettingsDialog(QDialog):
         for key, data in MACOS_THEMES.items():
             self.cmb_theme.addItem(data["name"], key)
 
+        self.cmb_language = QComboBox()
+        sys_lang = detect_system_language()
+        for code, label_id, label_en in LANGUAGE_OPTIONS:
+            disp = label_id if (code == "auto" and sys_lang == "id") else label_en
+            self.cmb_language.addItem(disp, code)
+        self.cmb_language.currentIndexChanged.connect(
+            lambda: self._refresh_dialog_language(self.cmb_language.currentData() or "auto")
+        )
+
         self.cmb_perf = QComboBox()
         self.cmb_perf.addItem("Otomatis / Adaptif (Direkomendasikan)", "auto")
         self.cmb_perf.addItem("Hemat Baterai (Laptop Ringan / 4GB)", "battery")
@@ -551,6 +591,7 @@ class GedsSettingsDialog(QDialog):
         self.sw_autostart = MacSwitch(is_autostart_enabled())
 
         card = _make_group_card([
+            _make_setting_row(tr("set_lang_label"), tr("set_lang_sub"), self.cmb_language),
             _make_setting_row("Tema Kaca macOS", "Berlaku serentak untuk Dock, Spotlight Search, Control Center, & Stack.", self.cmb_theme),
             _make_setting_row("Profil Performa Laptop", "Menyesuaikan FPS animasi & interval pemindaian agar mulus di spek apa pun.", self.cmb_perf),
             _make_setting_row("Target Monitor (Multi-Display)", "Pilih monitor tempat Dock dan Notch ditampilkan.", self.cmb_monitor),
@@ -614,7 +655,11 @@ class GedsSettingsDialog(QDialog):
         self.sw_notch_shelf.setChecked(notch.get("enable_file_shelf", True))
         self.sw_notch_api.setChecked(notch.get("dev_api_enabled", False))
 
-        # Performa & Tema
+        # Performa, Bahasa & Tema
+        l_idx = self.cmb_language.findData(self.cfg.get("language", "auto"))
+        if l_idx >= 0:
+            self.cmb_language.setCurrentIndex(l_idx)
+
         t_idx = self.cmb_theme.findData(self.cfg.get("theme", "dark_glass"))
         if t_idx >= 0:
             self.cmb_theme.setCurrentIndex(t_idx)
@@ -690,6 +735,7 @@ class GedsSettingsDialog(QDialog):
             self.pinned_apps = find_default_pinned_apps()
             self.cfg = {
                 "theme": "dark_glass",
+                "language": "auto",
                 "performance_mode": "auto",
                 "monitor_index": 0,
                 "dock": {
@@ -738,6 +784,7 @@ class GedsSettingsDialog(QDialog):
 
         new_cfg = {
             "theme": self.cmb_theme.currentData() or "dark_glass",
+            "language": self.cmb_language.currentData() or "auto",
             "performance_mode": self.cmb_perf.currentData() or "auto",
             "monitor_index": int(self.cmb_monitor.currentData() or 0),
             "dock": {

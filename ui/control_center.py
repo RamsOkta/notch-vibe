@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.config import IS_WINDOWS, FONT_FAMILY, UI_FONT, get_theme
+from core.i18n import tr
 from widgets import AppleAlbumArtWidget, MediaIconButton, MacCapsuleSlider
 from core.system_api import (
     SystemAudioController,
@@ -366,10 +367,24 @@ class ControlCenterPopup(QWidget):
             snap = self.media_worker.get_snapshot()
             title = snap["title"]
             artist = snap["artist"]
+            if title in ("", "Tidak ada musik"):
+                title = tr("no_music")
+                artist = tr("play_hint")
             self.lbl_m_title.setText(title if len(title) <= 22 else title[:20] + "...")
             self.lbl_m_artist.setText(artist if len(artist) <= 26 else artist[:24] + "...")
             self.btn_m_play.set_icon_type("pause" if snap["is_playing"] else "play")
             self.cc_art.set_artwork(snap.get("art_bytes", b""), title)
+
+    def apply_language(self):
+        self.lbl_cc_title.setText(tr("cc_title"))
+        self.tile_cfg.lbl_title.setText(tr("cc_settings"))
+        self.lbl_disp.setText(tr("cc_display"))
+        self.lbl_snd.setText(tr("cc_sound"))
+        self.btn_snip.setText(tr("cc_snip"))
+        self.btn_lock.setText(tr("cc_lock"))
+        if not self.media_worker or self.media_worker.get_snapshot().get("title") in ("", "Tidak ada musik"):
+            self.lbl_m_title.setText(tr("no_music"))
+            self.lbl_m_artist.setText(tr("play_hint"))
 
     def toggle_at(self, anchor_global: QPoint, screen_geom):
         if self.isVisible():

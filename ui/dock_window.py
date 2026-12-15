@@ -69,6 +69,7 @@ from core.system_api import (
 from ui.search_window import LivingSearch
 from ui.control_center import ControlCenterPopup
 from ui.stack_popup import DownloadsStackPopup
+from core.i18n import set_app_language
 
 if IS_WINDOWS:
     user32 = ctypes.windll.user32
@@ -274,6 +275,9 @@ class LivingDock(QWidget):
             app.aboutToQuit.connect(self._cleanup_on_quit)
 
         self._apply_mask_mode("idle", force=True)
+        self.search_overlay.apply_language()
+        self.control_center.apply_language()
+        self.downloads_stack.apply_language()
 
     # =========================================================================
     # Konfigurasi & Profil Performa
@@ -314,6 +318,11 @@ class LivingDock(QWidget):
         self.dock_cfg = cfg.get("dock", {})
         old_theme = self.theme_key
         self.theme_key = cfg.get("theme", "dark_glass")
+
+        set_app_language(cfg.get("language", "auto"))
+        self.search_overlay.apply_language()
+        self.control_center.apply_language()
+        self.downloads_stack.apply_language()
 
         self.auto_hide_mode = self.dock_cfg.get("auto_hide_mode", "intellihide")
         self.hide_windows_taskbar = bool(self.dock_cfg.get("hide_windows_taskbar", True))
@@ -1087,6 +1096,9 @@ class LivingDock(QWidget):
                 self._apply_mask_mode("hidden", force=True)
             else:
                 self._apply_mask_mode("idle", force=True)
+        self.search_overlay.apply_language()
+        self.control_center.apply_language()
+        self.downloads_stack.apply_language()
 
     # =========================================================================
     # Item Geometry Helper & Actions

@@ -11,11 +11,7 @@ Antarmuka pencarian cepat autentik macOS Spotlight / Raycast:
 """
 
 import os
-import re
-import ast
-import math
 import time
-import threading
 import subprocess
 import webbrowser
 import ctypes
@@ -34,100 +30,11 @@ from PyQt6.QtWidgets import (
 )
 
 from core.config import FONT_FAMILY, UI_FONT, IS_WINDOWS, get_theme
+from core.system_api import APP_CATALOG, try_evaluate_math, URL_PATTERN, execute_system_action
+from core.i18n import tr
 
-if IS_WINDOWS:
-    user32 = ctypes.windll.user32
+# ctypes masih dipakai secara lokal oleh Windows API bila dibutuhkan
 
-
-# =============================================================================
-# Safe AST Math Evaluator (Kalkulator Instan Spotlight macOS)
-# =============================================================================
-
-_SAFE_MATH_FUNCS = {
-    "sqrt": math.sqrt,
-    "abs": abs,
-    "round": round,
-    "sin": math.sin,
-    "cos": math.cos,
-    "tan": math.tan,
-    "log": math.log10,
-    "ln": math.log,
-    "pow": pow,
-    "pi": math.pi,
-    "e": math.e,
-}
-
-
-def try_evaluate_math(expr: str) -> str | None:
-    """Mengevaluasi ekspresi matematika sederhana secara aman (bebas eval berbahaya)."""
-    clean = expr.strip()
-    if not clean or len(clean) > 64:
-        return None
-    # Harus mengandung setidaknya satu digit dan satu operator/fungsi agar tidak memicu angka polos
-    if not re.search(r"\d", clean):
-        return None
-    if not re.search(r"[\+\-\*\/\%\^\(\)]|\b(sqrt|sin|cos|tan|log|ln)\b", clean):
-        return None
-
-    clean = clean.replace("^", "**").replace("×", "*").replace("÷", "/").replace(",", ".")
-
-    try:
-        tree = ast.parse(clean, mode="eval")
-    except Exception:
-        return None
-
-    def _eval(node):
-        if isinstance(node, ast.Expression):
-            return _eval(node.body)
-        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-            return float(node.value)
-        if isinstance(node, ast.UnaryOp):
-            val = _eval(node.operand)
-            if isinstance(node.op, ast.UAdd):
-                return +val
-            if isinstance(node.op, ast.USub):
-                return -val
-        if isinstance(node, ast.BinOp):
-            left, right = _eval(node.left), _eval(node.right)
-            if isinstance(node.op, ast.Add):
-                return left + right
-            if isinstance(node.op, ast.Sub):
-                return left - right
-            if isinstance(node.op, ast.Mult):
-                return left * right
-            if isinstance(node.op, ast.Div):
-                return left / right
-            if isinstance(node.op, ast.FloorDiv):
-                return left // right
-            if isinstance(node.op, ast.Mod):
-                return left % right
-            if isinstance(node.op, ast.Pow):
-                if abs(right) > 1000:
-                    raise ValueError("Exponent too large")
-                return left ** right
-        if isinstance(node, ast.Name) and node.id in _SAFE_MATH_FUNCS:
-            val = _SAFE_MATH_FUNCS[node.id]
-            if isinstance(val, (int, float)):
-                return float(val)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-            fn = _SAFE_MATH_FUNCS.get(node.func.id)
-            if callable(fn):
-                args = [_eval(a) for a in node.args]
-                return float(fn(*args))
-        raise ValueError("Unsupported expression")
-
-    try:
-        res = _eval(tree)
-        if math.isnan(res) or math.isinf(res):
-            return None
-        if abs(res - round(res)) < 1e-9:
-            return f"{int(round(res)):,}"
-        return f"{res:,.6f}".rstrip("0").rstrip(".")
-    except Exception:
-        return None
-
-
-_URL_RE = re.compile(r"^(https?://)?([a-zA-Z0-9-]+\.)+(com|id|org|net|io|dev|ai|co|app|edu|gov|gg|me)(/.*)?$", re.IGNORECASE)
 
 
 class SpotlightResultItem(QListWidgetItem):
@@ -157,17 +64,12 @@ class LivingSearch(QWidget):
 
         self.icon_provider = QFileIconProvider()
         self._icon_cache: dict[str, QPixmap] = {}
-        self.indexed_apps: list[dict] = []
-        self._index_lock = threading.Lock()
 
         self.setFixedSize(712, 448)
 
         self._setup_ui()
         self.apply_theme(theme_key)
-
-        # Muat perintah sistem secara instan (<1ms), lalu scan Start Menu di background thread!
-        self.indexed_apps = self._get_builtin_commands()
-        threading.Thread(target=self._scan_start_menu_async, daemon=True).start()
+        APP_CATALOG.ensure_indexed_async()
 
     def _setup_ui(self):
         root_layout = QVBoxLayout(self)
@@ -200,7 +102,7 @@ class LivingSearch(QWidget):
         header_layout.addWidget(self.glass_label)
 
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("Spotlight Search  •  Cari aplikasi, hitung (25*4), atau buka web...")
+        self.search_input.setPlaceholderText(tr("spotlight_placeholder"))
         self.search_input.textChanged.connect(self._on_search_text_changed)
         header_layout.addWidget(self.search_input, stretch=1)
 
@@ -295,7 +197,7 @@ class LivingSearch(QWidget):
         footer_layout.addWidget(self.results_count_lbl)
         footer_layout.addStretch()
 
-        self.nav_hint = QLabel("↑ ↓ Navigasi   •   ↵ Buka / Salin   •   esc Tutup")
+        self.nav_hint = QLabel(tr("spotlight_nav"))
         footer_layout.addWidget(self.nav_hint)
 
         container_layout.addWidget(footer_frame)
@@ -415,90 +317,12 @@ class LivingSearch(QWidget):
         painter.end()
         return pix
 
-    # =========================================================================
-    # Indeks Asinkron 100% Fitur Windows Search
-    # =========================================================================
-
-    @staticmethod
-    def _get_builtin_commands() -> list[dict]:
-        return [
-            # Pengaturan Windows
-            {"name": "Pengaturan Windows (Settings)", "path": "ms-settings:", "type": "settings", "category": "Pengaturan Sistem", "desc": "Pusat pengaturan utama Windows"},
-            {"name": "Wi-Fi & Jaringan Internet", "path": "ms-settings:network-wifi", "type": "settings", "category": "Jaringan", "desc": "Kelola koneksi Wi-Fi dan adapter"},
-            {"name": "Bluetooth & Perangkat", "path": "ms-settings:bluetooth", "type": "settings", "category": "Perangkat", "desc": "Hubungkan headphone, mouse, dan printer"},
-            {"name": "Tampilan & Layar (Display)", "path": "ms-settings:display", "type": "settings", "category": "Tampilan", "desc": "Resolusi layar, refresh rate, kecerahan"},
-            {"name": "Suara & Volume (Sound)", "path": "ms-settings:sound", "type": "settings", "category": "Audio", "desc": "Pengaturan speaker dan mikrofon"},
-            {"name": "Baterai & Mode Hemat Daya", "path": "ms-settings:powersleep", "type": "settings", "category": "Daya", "desc": "Status baterai, tidur, dan layar mati"},
-            {"name": "Penyimpanan (Storage Sense)", "path": "ms-settings:storagesense", "type": "settings", "category": "Sistem", "desc": "Pembersihan disk dan file sementara"},
-            {"name": "Personalisasi & Tema", "path": "ms-settings:personalization", "type": "settings", "category": "Personalisasi", "desc": "Ganti wallpaper, warna aksen, tema"},
-            {"name": "Mode Gelap / Terang (Colors)", "path": "ms-settings:personalization-colors", "type": "settings", "category": "Personalisasi", "desc": "Pilih mode warna gelap atau terang"},
-            {"name": "Aplikasi Terinstal (Installed Apps)", "path": "ms-settings:appsfeatures", "type": "settings", "category": "Aplikasi", "desc": "Hapus atau kelola aplikasi Windows"},
-            {"name": "Windows Update", "path": "ms-settings:windowsupdate", "type": "settings", "category": "Pembaruan", "desc": "Periksa dan instal pembaruan keamanan"},
-            {"name": "Keamanan Windows (Defender)", "path": "windowsdefender:", "type": "settings", "category": "Keamanan", "desc": "Perlindungan virus dan firewall"},
-            # Alat Sistem & Administrasi
-            {"name": "Activity Monitor / Task Manager", "path": "taskmgr.exe", "type": "cmd", "category": "Alat Sistem", "desc": "Pantau CPU, RAM, disk, dan proses berjalan"},
-            {"name": "Terminal / PowerShell", "path": "powershell.exe", "type": "cmd", "category": "Terminal", "desc": "Konsol baris perintah PowerShell"},
-            {"name": "Command Prompt (CMD)", "path": "cmd.exe", "type": "cmd", "category": "Terminal", "desc": "Windows Command Processor klasik"},
-            {"name": "Control Panel", "path": "control.exe", "type": "cmd", "category": "Panel Kontrol", "desc": "Panel kontrol klasik Windows"},
-            {"name": "Registry Editor (Regedit)", "path": "regedit.exe", "type": "cmd", "category": "Alat Admin", "desc": "Konfigurasi registry sistem Windows"},
-            {"name": "Device Manager", "path": "devmgmt.msc", "type": "cmd", "category": "Hardware", "desc": "Kelola driver dan perangkat keras PC"},
-            {"name": "Disk Management", "path": "diskmgmt.msc", "type": "cmd", "category": "Penyimpanan", "desc": "Kelola partisi SSD/HDD"},
-            {"name": "Services (Layanan Windows)", "path": "services.msc", "type": "cmd", "category": "Alat Admin", "desc": "Kelola layanan latar belakang Windows"},
-            {"name": "Kalkulator (Calculator)", "path": "calc.exe", "type": "cmd", "category": "Utilitas", "desc": "Kalkulator standar & ilmiah"},
-            {"name": "Notepad", "path": "notepad.exe", "type": "cmd", "category": "Utilitas", "desc": "Editor teks cepat"},
-            {"name": "Snipping Tool (Tangkapan Layar)", "path": "ms-screenclip:", "type": "cmd", "category": "Utilitas", "desc": "Ambil screenshot layar"},
-            {"name": "Paint", "path": "mspaint.exe", "type": "cmd", "category": "Utilitas", "desc": "Edit gambar sederhana"},
-            {"name": "Disk Cleanup (Pembersih Disk)", "path": "cleanmgr.exe", "type": "cmd", "category": "Pemeliharaan", "desc": "Hapus file sampah sistem"},
-            # Folder Khusus
-            {"name": "Finder / File Explorer", "path": "explorer.exe", "type": "cmd", "category": "Folder", "desc": "Jelajahi file dan folder Anda"},
-            {"name": "Folder Unduhan (Downloads)", "path": "shell:Downloads", "type": "shell", "category": "Folder", "desc": "Buka folder unduhan browser"},
-            {"name": "Folder Dokumen (Documents)", "path": "shell:Personal", "type": "shell", "category": "Folder", "desc": "Buka folder dokumen pribadi"},
-            {"name": "Folder Gambar (Pictures)", "path": "shell:My Pictures", "type": "shell", "category": "Folder", "desc": "Buka koleksi foto dan gambar"},
-            {"name": "Tempat Sampah (Trash / Recycle Bin)", "path": "shell:RecycleBinFolder", "type": "shell", "category": "Folder", "desc": "Lihat atau kosongkan file terhapus"},
-            # Perintah Daya
-            {"name": "Kunci Komputer (Lock PC)", "path": "cmd_lock", "type": "action", "category": "Daya & Akun", "desc": "Kunci layar seketika (Win + L)"},
-            {"name": "Tidur (Sleep)", "path": "cmd_sleep", "type": "action", "category": "Daya", "desc": "Hemat baterai tanpa menutup aplikasi"},
-            {"name": "Muat Ulang (Restart PC)", "path": "cmd_restart", "type": "action", "category": "Daya", "desc": "Nyalakan ulang komputer"},
-            {"name": "Matikan Laptop (Shut Down)", "path": "cmd_shutdown", "type": "action", "category": "Daya", "desc": "Matikan daya komputer secara aman"},
-        ]
-
-    def _scan_start_menu_async(self):
-        start_folders = [
-            r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs",
-            os.path.expanduser(r"~\AppData\Roaming\Microsoft\Windows\Start Menu\Programs"),
-        ]
-        discovered = []
-        seen_names = {it["name"].lower() for it in self.indexed_apps}
-
-        for folder in start_folders:
-            if not os.path.exists(folder):
-                continue
-            try:
-                for root, _, files in os.walk(folder):
-                    for f in files:
-                        if f.lower().endswith(".lnk"):
-                            name = os.path.splitext(f)[0]
-                            clean_name = name.replace("-", " ").strip()
-                            lower_name = clean_name.lower()
-                            if lower_name in seen_names or "uninstall" in lower_name or "help" == lower_name:
-                                continue
-                            seen_names.add(lower_name)
-                            full_path = os.path.join(root, f)
-                            discovered.append({
-                                "name": clean_name,
-                                "path": full_path,
-                                "type": "lnk",
-                                "category": "Aplikasi",
-                                "desc": full_path,
-                            })
-            except Exception:
-                pass
-
-        with self._index_lock:
-            self.indexed_apps = self._get_builtin_commands() + discovered
+    def apply_language(self):
+        self.search_input.setPlaceholderText(tr("spotlight_placeholder"))
+        self.nav_hint.setText(tr("spotlight_nav"))
 
     # =========================================================================
-    # Tampilan & Pencarian Cerdas
+    # Tampilan & Pencarian Cerdas (Menggunakan Shared APP_CATALOG)
     # =========================================================================
 
     def show_search(self, target_screen=None):
@@ -511,9 +335,7 @@ class LivingSearch(QWidget):
 
         self._opened_time = time.time()
         self.search_input.clear()
-        with self._index_lock:
-            default_list = list(self.indexed_apps[:12])
-        self._populate_results(default_list)
+        self._populate_results(APP_CATALOG.get_items()[:12])
         self.show()
         self.raise_()
         self.activateWindow()
@@ -529,8 +351,7 @@ class LivingSearch(QWidget):
         raw = text.strip()
         query = raw.lower()
         if not query:
-            with self._index_lock:
-                self._populate_results(list(self.indexed_apps[:12]))
+            self._populate_results(APP_CATALOG.get_items()[:12])
             return
 
         results = []
@@ -546,8 +367,8 @@ class LivingSearch(QWidget):
                 "desc": f"{raw}  =  {calc_res}\nTekan Enter untuk menyalin hasil ke clipboard",
             })
 
-        # 2. Deteksi URL Web Langsung (misal youtube.com / github.com)
-        if _URL_RE.match(raw):
+        # 2. Deteksi URL Web Langsung
+        if URL_PATTERN.match(raw):
             url = raw if raw.startswith(("http://", "https://")) else f"https://{raw}"
             results.append({
                 "name": f"Buka Situs  {raw}",
@@ -559,10 +380,7 @@ class LivingSearch(QWidget):
 
         # 3. Pencarian Indeks Aplikasi & Perintah
         matches = []
-        with self._index_lock:
-            snapshot = list(self.indexed_apps)
-
-        for item in snapshot:
+        for item in APP_CATALOG.get_items():
             name_lower = item["name"].lower()
             category_lower = item.get("category", "").lower()
             if query in name_lower:
@@ -697,14 +515,7 @@ class LivingSearch(QWidget):
             return
 
         if item_type == "action":
-            if path == "cmd_lock" and IS_WINDOWS:
-                user32.LockWorkStation()
-            elif path == "cmd_shutdown":
-                os.system("shutdown /s /t 0")
-            elif path == "cmd_restart":
-                os.system("shutdown /r /t 0")
-            elif path == "cmd_sleep" and IS_WINDOWS:
-                ctypes.windll.PowrProf.SetSuspendState(0, 1, 0)
+            execute_system_action(path)
             return
 
         if item_type == "web":

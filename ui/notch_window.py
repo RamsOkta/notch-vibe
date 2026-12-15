@@ -103,9 +103,12 @@ from core.system_api import (
     list_removable_drives,
     eject_removable_drive,
     snap_window,
+    execute_system_action,
+    get_cached_ai_usage,
     load_config,
     save_config,
 )
+from core.i18n import tr, set_app_language
 
 
 class _DynamicStackedWidget(QStackedWidget):
@@ -186,6 +189,7 @@ class LivingNotch(QWidget):
     """MacBook Pro Dynamic Notch + Notchy Suite terpadu."""
 
     settings_requested = pyqtSignal()
+    spotlight_requested = pyqtSignal()
     external_island_signal = pyqtSignal(str, str, float)
 
     def __init__(
@@ -252,6 +256,7 @@ class LivingNotch(QWidget):
 
         self._last_vol, self._last_muted = self.audio_ctrl.get_volume()
         self._last_bright = self.brightness_ctrl.get_brightness()
+        self._last_bright_poll_ts = time.monotonic()
 
         # Geometri animasi
         self._notch_w = COMPACT_W
@@ -277,6 +282,7 @@ class LivingNotch(QWidget):
         # Popups & Overlays pendukung Notchy
         self.edge_hud = EdgeFloatingHudPopup()
         self.cmd_palette = NotchCommandPalette()
+        self.cmd_palette.set_context_provider(self._get_palette_context)
         self.cmd_palette.action_triggered.connect(self._handle_palette_command)
         self.camera_popup = CameraMirrorPopup()
         self.teleprompter_popup = TeleprompterPopup()
@@ -295,9 +301,12 @@ class LivingNotch(QWidget):
         self._reposition_center()
         self._apply_performance_profile()
         self._apply_privacy_capture_mode()
+        self.apply_language()
         self._update_mask_and_layout()
         self._manage_dev_api_server()
         self._fetch_weather_async()
+        # Hangatkan cache AI Usage di background agar klik Tab Alat selalu 0ms
+        QTimer.singleShot(900, get_cached_ai_usage)
 
         self.external_island_signal.connect(self._on_external_island)
 
@@ -378,6 +387,9 @@ class LivingNotch(QWidget):
         enabled = self.notch_cfg.get("enabled", True)
         self.setVisible(enabled)
 
+        set_app_language(cfg.get("language", "auto"))
+        self.apply_language()
+
         self._reposition_center()
         self._apply_performance_profile()
         self._apply_privacy_capture_mode()
@@ -393,6 +405,41 @@ class LivingNotch(QWidget):
         else:
             self._check_window_overlap_and_fullscreen()
         self.update()
+
+    def apply_language(self):
+        """Menerapkan bahasa aktif ke seluruh tab, subpanel, dan kontrol Notch secara instan."""
+        self.tab_btn_music.setText(tr("tab_music"))
+        self.tab_btn_tray.setText(tr("tab_shelf"))
+        self.tab_btn_clip.setText(tr("tab_clip"))
+        self.tab_btn_focus.setText(tr("tab_focus"))
+        self.tab_btn_util.setText(tr("tab_tools"))
+        self.pk_open.setText(tr("open_btn"))
+
+        self.btn_pin.setToolTip(tr("pin_tooltip"))
+        self.btn_palette.setToolTip(tr("palette_tooltip"))
+        self.btn_settings.setToolTip(tr("settings_tooltip"))
+        self.btn_goto_mixer.setToolTip(tr("mixer_tooltip"))
+        self.btn_goto_lyrics.setToolTip(tr("lyrics_tooltip"))
+        self.m1_btn_mic.setToolTip(tr("mic_tooltip"))
+        self.m1_btn_mute.setToolTip(tr("mute_tooltip"))
+
+        if not self.has_media:
+            self.current_title = tr("no_music")
+            self.current_artist = tr("play_hint")
+            self.m1_title.setText(self.current_title)
+            self.m1_artist.setText(self.current_artist)
+            self.m2_title.setText(self.current_title)
+            self.m2_artist.setText(self.current_artist)
+
+        if "Offline" in self._weather_text or "オフライン" in self._weather_text:
+            self._weather_text = tr("weather_offline")
+        elif "°" not in self._weather_text:
+            self._weather_text = tr("weather_local")
+        self.tools_subpanel.weather_pill.setText(self._weather_text)
+
+        for sub in (self.mixer_page, self.tray_page, self.clip_page, self.focus_page, self.tools_subpanel, self.cmd_palette):
+            if hasattr(sub, "apply_language"):
+                sub.apply_language()
 
     def _apply_privacy_capture_mode(self):
         hide_cap = bool(self.notch_cfg.get("hide_from_capture", False))
@@ -1260,19 +1307,22 @@ class LivingNotch(QWidget):
             self.util_vol_slider.set_value(vol, muted)
             if not self.is_expanded:
                 if muted or vol == 0:
-                    self._show_hud("volume_mute", "Bisukan", 0.0, "Muted", QColor(255, 69, 58))
+                    self._show_hud("volume_mute", tr("hud_muted"), 0.0, "Muted", QColor(255, 69, 58))
                 else:
-                    self._show_hud("volume_high", "Volume", vol / 100.0, f"{vol}%", QColor(255, 255, 255))
+                    self._show_hud("volume_high", tr("hud_volume"), vol / 100.0, f"{vol}%", QColor(255, 255, 255))
             return
 
-        # 3. Brightness HUD
-        br = self.brightness_ctrl.get_brightness()
-        if br is not None and self._last_bright is not None and br != self._last_bright:
-            self._last_bright = br
-            self.util_bright_slider.set_value(br)
-            if not self.is_expanded:
-                self._show_hud("sun", "Layar", br / 100.0, f"{br}%", QColor(255, 214, 10))
-            return
+        # 3. Brightness HUD (di-throttle tiap >= 1.2 detik agar tidak membebani driver \\.\LCD)
+        now_ts = time.monotonic()
+        if (now_ts - self._last_bright_poll_ts) >= 1.2:
+            self._last_bright_poll_ts = now_ts
+            br = self.brightness_ctrl.get_brightness()
+            if br is not None and self._last_bright is not None and br != self._last_bright:
+                self._last_bright = br
+                self.util_bright_slider.set_value(br)
+                if not self.is_expanded:
+                    self._show_hud("sun", tr("hud_brightness"), br / 100.0, f"{br}%", QColor(255, 214, 10))
+                return
 
         # 4. Caps Lock HUD (Zero keyboard hook!)
         if self.notch_cfg.get("caps_lock_hud", True):
@@ -1282,7 +1332,7 @@ class LivingNotch(QWidget):
                 if not self.is_expanded and not self._dnd_active:
                     self._show_hud(
                         "lock",
-                        "Caps Lock AKTIF" if caps_now else "Caps Lock MATI",
+                        tr("hud_caps_on") if caps_now else tr("hud_caps_off"),
                         1.0 if caps_now else 0.0,
                         "ABC" if caps_now else "abc",
                         QColor(10, 132, 255) if caps_now else QColor(148, 163, 184),
@@ -1458,7 +1508,8 @@ class LivingNotch(QWidget):
         self.tools_subpanel.weather_pill.setText(self._weather_text)
         vol, muted = self.audio_ctrl.get_volume()
         self.util_vol_slider.set_value(vol, muted)
-        br = self.brightness_ctrl.get_brightness()
+        # Gunakan cache brightness terakhir agar perpindahan ke tab Alat 0ms tanpa IOCTL sinkron
+        br = self._last_bright
         if br is not None:
             self.util_bright_slider.set_hw_supported(True)
             self.util_bright_slider.set_value(br)
@@ -1475,7 +1526,7 @@ class LivingNotch(QWidget):
                 if txt and len(txt) < 34:
                     self._weather_text = txt
             except Exception:
-                self._weather_text = "Cuaca: Offline"
+                self._weather_text = tr("weather_offline")
         threading.Thread(target=_run, daemon=True).start()
 
     # =========================================================================
@@ -1528,9 +1579,9 @@ class LivingNotch(QWidget):
         if not self.is_expanded:
             self._show_hud(
                 "mic_mute" if muted else "mic",
-                "Mikrofon DIBISUKAN" if muted else "Mikrofon AKTIF",
+                tr("hud_mic_muted") if muted else tr("hud_mic_active"),
                 0.0 if muted else 1.0,
-                "Muted" if muted else "Aktif",
+                "Muted" if muted else "ON",
                 QColor(255, 69, 58) if muted else QColor(52, 211, 153),
             )
 
@@ -1594,6 +1645,55 @@ class LivingNotch(QWidget):
                     self._emit_notice_hud("Window Snap", zone.title())
                     return
 
+    def _get_palette_context(self) -> dict:
+        """Mengumpulkan snapshot real-time aplikasi aktif, shelf, unduhan, snippet, clipboard, & reminder."""
+        running_windows: list[dict] = []
+        if IS_WINDOWS:
+            try:
+                running = self.win_manager.scan_running_apps(os.getpid())
+                for exe_name, data in running.items():
+                    for w in data.get("windows", []):
+                        title = w.get("title", "")
+                        hwnd = w.get("hwnd", 0)
+                        if hwnd and title:
+                            running_windows.append({
+                                "title": title,
+                                "exe": exe_name,
+                                "hwnd": hwnd,
+                            })
+                            if len(running_windows) >= 24:
+                                break
+                    if len(running_windows) >= 24:
+                        break
+            except Exception:
+                pass
+
+        recent_downloads: list[str] = []
+        dl_dir = os.path.expanduser(r"~\Downloads")
+        if os.path.isdir(dl_dir):
+            try:
+                entries: list[tuple[float, str]] = []
+                with os.scandir(dl_dir) as it:
+                    for entry in it:
+                        if not entry.name.startswith(".") and not entry.name.endswith((".tmp", ".crdownload")):
+                            try:
+                                entries.append((entry.stat().st_mtime, entry.path))
+                            except OSError:
+                                pass
+                entries.sort(key=lambda x: x[0], reverse=True)
+                recent_downloads = [p for _, p in entries[:12]]
+            except Exception:
+                pass
+
+        return {
+            "running_windows": running_windows,
+            "shelf_files": list(self.tray_page.staged_files),
+            "recent_downloads": recent_downloads,
+            "snippets": list(self.clip_page.snippets),
+            "clipboard": [it.get("text", "") for it in self.clip_page.history[:15] if it.get("text")],
+            "reminders": list(self.focus_page.reminders),
+        }
+
     def open_command_palette(self):
         self.cmd_palette.show_palette(self._get_target_screen())
 
@@ -1605,6 +1705,21 @@ class LivingNotch(QWidget):
                 t = "music"
             self._expand_notch()
             self._switch_tab(t)
+        elif code.startswith("hwnd:"):
+            try:
+                hwnd = int(code[5:])
+                if hwnd:
+                    self.win_manager.focus_window(hwnd, toggle_minimize=False)
+            except Exception:
+                pass
+        elif code.startswith("win_action:"):
+            execute_system_action(code[11:])
+        elif code.startswith("notice:"):
+            rest = code[7:]
+            parts = rest.split(":", 1)
+            t = parts[0] if parts else "Notch"
+            s = parts[1] if len(parts) > 1 else ""
+            self._emit_notice_hud(t, s)
         elif code.startswith("snap:"):
             self._snap_active_window(code[5:])
         elif code == "act:capture":
@@ -1615,6 +1730,12 @@ class LivingNotch(QWidget):
             self._toggle_camera_mirror()
         elif code == "act:caffeine":
             self.focus_page.b_caffeine.click()
+        elif code == "act:dnd":
+            self.focus_page.b_dnd.click()
+        elif code == "act:teleprompter":
+            self.focus_page.b_tele.click()
+        elif code == "act:spotlight":
+            self.spotlight_requested.emit()
         elif code == "act:mic_mute":
             self._toggle_global_mic_mute()
         elif code == "act:terminal":

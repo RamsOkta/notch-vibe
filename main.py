@@ -24,6 +24,7 @@ from PyQt6.QtGui import QIcon, QPixmap, QPainter, QColor, QLinearGradient, QActi
 from PyQt6.QtWidgets import QApplication, QSystemTrayIcon, QMenu
 
 from core.config import IS_WINDOWS
+from core.i18n import tr, set_app_language
 from core.system_api import (
     SystemAudioController,
     SystemBrightnessController,
@@ -94,6 +95,7 @@ def main():
 
     # Muat konfigurasi terpadu (auto-migrasi otomatis dari konfigurasi lama)
     config = load_config()
+    set_app_language(config.get("language", "auto"))
 
     # Shared Core Engines (1 instance untuk seluruh suite -> hemat RAM & CPU!)
     audio_ctrl = SystemAudioController()
@@ -124,6 +126,7 @@ def main():
 
     # 3. Unified macOS System Settings Dialog (live-apply ke Notch & Dock sekaligus!)
     active_dialog = {"ref": None}
+    tray_refresh_cb = {"fn": None}
 
     def open_unified_settings():
         if active_dialog["ref"] is not None:
@@ -136,9 +139,12 @@ def main():
         def on_saved(new_cfg: dict):
             config.clear()
             config.update(new_cfg)
+            set_app_language(config.get("language", "auto"))
             save_config(config)
             dock.apply_config(config)
             notch.apply_config(config)
+            if callable(tray_refresh_cb["fn"]):
+                tray_refresh_cb["fn"]()
 
         dlg.config_saved.connect(on_saved)
         dlg.finished.connect(lambda _: active_dialog.__setitem__("ref", None))
@@ -147,34 +153,45 @@ def main():
         dlg.activateWindow()
 
     notch.settings_requested.connect(open_unified_settings)
+    notch.spotlight_requested.connect(dock._action_open_spotlight)
     dock.settings_requested.connect(open_unified_settings)
     dock.command_palette_requested.connect(notch.open_command_palette)
 
     # 4. System Tray Icon (Akses Darurat & Cepat di Notification Area)
     tray = QSystemTrayIcon(_build_tray_icon(), app)
-    tray.setToolTip("Geds N&D (Notch & Dock) • Alt+Space Spotlight • Ctrl+Shift+K Palette")
+    tray.setToolTip(tr("tray_tooltip"))
     tray_menu = QMenu()
 
-    act_spot = QAction("Buka Spotlight Search (Alt + Space)", app)
+    act_spot = QAction(tr("tray_open_spotlight"), app)
     act_spot.triggered.connect(dock._action_open_spotlight)
     tray_menu.addAction(act_spot)
 
-    act_pal = QAction("Buka Command Palette (Ctrl + Shift + K)", app)
+    act_pal = QAction(tr("tray_open_palette"), app)
     act_pal.triggered.connect(notch.open_command_palette)
     tray_menu.addAction(act_pal)
 
-    act_cfg = QAction("Pengaturan Geds N&D...", app)
+    act_cfg = QAction(tr("tray_settings"), app)
     act_cfg.triggered.connect(open_unified_settings)
     tray_menu.addAction(act_cfg)
 
-    act_restore_tb = QAction("Pulihkan Taskbar Windows", app)
+    act_restore_tb = QAction(tr("tray_restore_taskbar"), app)
     act_restore_tb.triggered.connect(lambda: set_windows_taskbar_visible(True))
     tray_menu.addAction(act_restore_tb)
 
     tray_menu.addSeparator()
-    act_quit = QAction("Keluar dari Geds N&D", app)
+    act_quit = QAction(tr("tray_quit"), app)
     act_quit.triggered.connect(app.quit)
     tray_menu.addAction(act_quit)
+
+    def refresh_tray_language():
+        tray.setToolTip(tr("tray_tooltip"))
+        act_spot.setText(tr("tray_open_spotlight"))
+        act_pal.setText(tr("tray_open_palette"))
+        act_cfg.setText(tr("tray_settings"))
+        act_restore_tb.setText(tr("tray_restore_taskbar"))
+        act_quit.setText(tr("tray_quit"))
+
+    tray_refresh_cb["fn"] = refresh_tray_language
 
     tray.setContextMenu(tray_menu)
     tray.show()

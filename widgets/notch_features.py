@@ -14,30 +14,36 @@ import os
 import re
 import time
 import json
+import threading
 import urllib.request
 import urllib.parse
 import webbrowser
 import subprocess
 
 from PyQt6.QtCore import (
-    Qt, QTimer, QRectF, QRect, QPoint, QPointF, QProcess, pyqtSignal
+    Qt, QTimer, QRectF, QRect, QPoint, QPointF, QProcess, pyqtSignal, QFileInfo, QSize
 )
 from PyQt6.QtGui import (
-    QColor, QPainter, QFont, QCursor, QPixmap, QPen, QKeyEvent, QGuiApplication, QPainterPath
+    QColor, QPainter, QFont, QCursor, QPixmap, QPen, QKeyEvent, QGuiApplication, QPainterPath, QIcon
 )
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit,
     QTextEdit, QListWidget, QListWidgetItem, QFrame, QApplication, QSlider,
-    QScrollArea, QStackedWidget, QFileDialog, QComboBox, QCheckBox, QGraphicsDropShadowEffect
+    QScrollArea, QStackedWidget, QFileDialog, QComboBox, QCheckBox, QGraphicsDropShadowEffect,
+    QFileIconProvider
 )
 
 from core.config import FONT_FAMILY, UI_FONT, IS_WINDOWS
 from core.system_api import (
     WindowManagerWin32,
     AudioPeakAndMixerController,
+    APP_CATALOG,
+    try_evaluate_math,
+    URL_PATTERN,
     snap_window,
-    scan_local_ai_usage,
+    get_cached_ai_usage,
 )
+from core.i18n import tr
 from widgets.icon_buttons import MediaIconButton
 
 
@@ -105,15 +111,18 @@ SEARCH_ENGINES = [
 # =============================================================================
 
 class SoundMixerWidget(QWidget):
-    """Pengatur volume per-aplikasi real-time via CoreAudio IAudioSessionManager2."""
+    """Pengatur volume per-aplikasi real-time via CoreAudio IAudioSessionManager2 (non-blocking)."""
 
     back_requested = pyqtSignal()
     island_notice = pyqtSignal(str, str)
+    _sessions_loaded = pyqtSignal(list)
 
     def __init__(self, mixer_ctrl: AudioPeakAndMixerController, win_manager: WindowManagerWin32, parent=None):
         super().__init__(parent)
         self.mixer_ctrl = mixer_ctrl
         self.win_manager = win_manager
+        self._scan_busy = False
+        self._sessions_loaded.connect(self._render_sessions)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(4, 2, 4, 2)
@@ -121,25 +130,25 @@ class SoundMixerWidget(QWidget):
 
         hdr = QHBoxLayout()
         hdr.setSpacing(6)
-        btn_back = QPushButton("← Musik")
-        btn_back.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        btn_back.setFixedHeight(22)
-        btn_back.setStyleSheet(_BTN_GLASS)
-        btn_back.clicked.connect(self.back_requested.emit)
-        hdr.addWidget(btn_back)
+        self.btn_back = QPushButton(tr("back_music"))
+        self.btn_back.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.btn_back.setFixedHeight(22)
+        self.btn_back.setStyleSheet(_BTN_GLASS)
+        self.btn_back.clicked.connect(self.back_requested.emit)
+        hdr.addWidget(self.btn_back)
 
-        title = QLabel("Sound Mixer & Audio Switcher")
-        title.setFont(QFont(UI_FONT, 9, QFont.Weight.Bold))
-        title.setStyleSheet(f"color: #FFFFFF; font-family: {FONT_FAMILY};")
-        hdr.addWidget(title)
+        self.title_lbl = QLabel(tr("mixer_title"))
+        self.title_lbl.setFont(QFont(UI_FONT, 9, QFont.Weight.Bold))
+        self.title_lbl.setStyleSheet(f"color: #FFFFFF; font-family: {FONT_FAMILY};")
+        hdr.addWidget(self.title_lbl)
         hdr.addStretch()
 
-        btn_out = QPushButton("Ganti Output (Win+A)")
-        btn_out.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        btn_out.setFixedHeight(22)
-        btn_out.setStyleSheet(_BTN_GLASS)
-        btn_out.clicked.connect(self._open_audio_switcher)
-        hdr.addWidget(btn_out)
+        self.btn_out = QPushButton(tr("switch_output"))
+        self.btn_out.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.btn_out.setFixedHeight(22)
+        self.btn_out.setStyleSheet(_BTN_GLASS)
+        self.btn_out.clicked.connect(self._open_audio_switcher)
+        hdr.addWidget(self.btn_out)
 
         btn_ref = QPushButton("↻")
         btn_ref.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -166,6 +175,11 @@ class SoundMixerWidget(QWidget):
         self.scroll.setWidget(self.list_host)
         root.addWidget(self.scroll, stretch=1)
 
+    def apply_language(self):
+        self.btn_back.setText(tr("back_music"))
+        self.title_lbl.setText(tr("mixer_title"))
+        self.btn_out.setText(tr("switch_output"))
+
     @staticmethod
     def _open_audio_switcher():
         try:
@@ -174,14 +188,30 @@ class SoundMixerWidget(QWidget):
             pass
 
     def refresh_sessions(self):
+        """Memindai sesi audio secara asinkron agar transisi ke tab Mixer 0ms bebas lag."""
+        if self._scan_busy:
+            return
+        self._scan_busy = True
+
+        def _worker():
+            try:
+                sessions = self.mixer_ctrl.list_app_sessions(self.win_manager)
+            except Exception:
+                sessions = []
+            finally:
+                self._scan_busy = False
+            self._sessions_loaded.emit(sessions)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _render_sessions(self, sessions: list):
         while self.list_lay.count():
             it = self.list_lay.takeAt(0)
             if it.widget():
                 it.widget().deleteLater()
 
-        sessions = self.mixer_ctrl.list_app_sessions(self.win_manager)
         if not sessions:
-            lbl = QLabel("Belum ada aplikasi pemutar audio yang aktif.\nPutar Spotify, Browser, atau Discord lalu tekan ↻.")
+            lbl = QLabel(tr("no_audio_apps"))
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl.setStyleSheet(f"color: rgba(255,255,255,0.48); font-size: 11px; padding: 24px; font-family: {FONT_FAMILY};")
             self.list_lay.addWidget(lbl)
@@ -273,9 +303,9 @@ class ClipAndSnippetWidget(QWidget):
         # Header Sub-Nav + Filter
         hdr = QHBoxLayout()
         hdr.setSpacing(5)
-        self.btn_sub_cb = QPushButton("Clipboard")
-        self.btn_sub_sn = QPushButton("Snippets")
-        self.btn_sub_tr = QPushButton("Cari / Translate")
+        self.btn_sub_cb = QPushButton(tr("sub_clipboard"))
+        self.btn_sub_sn = QPushButton(tr("sub_snippets"))
+        self.btn_sub_tr = QPushButton(tr("sub_translate"))
         for b, mode in ((self.btn_sub_cb, "clipboard"), (self.btn_sub_sn, "snippets"), (self.btn_sub_tr, "search")):
             b.setFixedHeight(22)
             b.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -284,13 +314,13 @@ class ClipAndSnippetWidget(QWidget):
 
         hdr.addStretch()
         self.search_box = QLineEdit()
-        self.search_box.setPlaceholderText("Filter klip...")
+        self.search_box.setPlaceholderText(tr("ph_clip_filter"))
         self.search_box.setFixedSize(145, 22)
         self.search_box.setStyleSheet(_INPUT_GLASS)
         self.search_box.textChanged.connect(self._render_clipboard)
         hdr.addWidget(self.search_box)
 
-        self.btn_clear_cb = QPushButton("Bersih")
+        self.btn_clear_cb = QPushButton(tr("btn_clear_short"))
         self.btn_clear_cb.setFixedHeight(22)
         self.btn_clear_cb.setStyleSheet(_BTN_GLASS)
         self.btn_clear_cb.clicked.connect(self._clear_unpinned)
@@ -374,6 +404,14 @@ class ClipAndSnippetWidget(QWidget):
         self._switch_sub("clipboard")
         self._render_snippets()
 
+    def apply_language(self):
+        self.btn_sub_cb.setText(tr("sub_clipboard"))
+        self.btn_sub_sn.setText(tr("sub_snippets"))
+        self.btn_sub_tr.setText(tr("sub_translate"))
+        self.search_box.setPlaceholderText(tr("ph_clip_filter"))
+        self.btn_clear_cb.setText(tr("btn_clear_short"))
+        self._render_clipboard()
+
     def _switch_sub(self, mode: str):
         self._submode = mode
         self.btn_sub_cb.setStyleSheet(_BTN_ACTIVE if mode == "clipboard" else _BTN_GLASS)
@@ -452,7 +490,7 @@ class ClipAndSnippetWidget(QWidget):
         shown.sort(key=lambda x: not x["pinned"])
 
         if not shown:
-            empty = QListWidgetItem("Riwayat clipboard kosong — Salin teks apa saja untuk muncul otomatis di sini.")
+            empty = QListWidgetItem(tr("clip_empty"))
             empty.setFlags(Qt.ItemFlag.NoItemFlags)
             self.cb_list.addItem(empty)
             return
@@ -496,7 +534,7 @@ class ClipAndSnippetWidget(QWidget):
                     act_b.clicked.connect(lambda checked=False, hx=smart[2]: self._copy_text(hx, "Warna Disalin"))
                 rl.addWidget(act_b)
 
-            btn_cp = QPushButton("Salin")
+            btn_cp = QPushButton(tr("btn_copy"))
             btn_cp.setFixedHeight(20)
             btn_cp.setStyleSheet(_BTN_GLASS)
             btn_cp.clicked.connect(lambda checked=False, t=txt: self._copy_text(t))
@@ -634,8 +672,8 @@ class FocusProductivityWidget(QWidget):
 
         mode_row = QHBoxLayout()
         mode_row.setSpacing(4)
-        self.b_pomo = QPushButton("Pomodoro")
-        self.b_sw = QPushButton("Stopwatch")
+        self.b_pomo = QPushButton(tr("mode_pomodoro"))
+        self.b_sw = QPushButton(tr("mode_stopwatch"))
         for b, m in ((self.b_pomo, "pomodoro"), (self.b_sw, "stopwatch")):
             b.setFixedHeight(20)
             b.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -662,11 +700,11 @@ class FocusProductivityWidget(QWidget):
 
         ctl_row = QHBoxLayout()
         ctl_row.setSpacing(5)
-        self.b_start = QPushButton("Mulai")
+        self.b_start = QPushButton(tr("btn_start"))
         self.b_start.setStyleSheet(_BTN_ACTIVE)
         self.b_start.setFixedHeight(22)
         self.b_start.clicked.connect(self.toggle_timer)
-        self.b_reset = QPushButton("Reset")
+        self.b_reset = QPushButton(tr("btn_reset"))
         self.b_reset.setStyleSheet(_BTN_GLASS)
         self.b_reset.setFixedHeight(22)
         self.b_reset.clicked.connect(self.reset_timer)
@@ -686,25 +724,25 @@ class FocusProductivityWidget(QWidget):
         # Quick System Toggles (Keep Awake, Mic Mute, DND Focus, Teleprompter)
         t_row = QHBoxLayout()
         t_row.setSpacing(5)
-        self.b_caffeine = QPushButton("Keep Awake")
+        self.b_caffeine = QPushButton(tr("btn_keep_awake"))
         self.b_caffeine.setCheckable(True)
         self.b_caffeine.setFixedHeight(24)
         self.b_caffeine.setStyleSheet(_BTN_GLASS)
         self.b_caffeine.clicked.connect(self._on_caffeine)
 
-        self.b_mic = QPushButton("Mic Aktif")
+        self.b_mic = QPushButton(tr("btn_mic_active"))
         self.b_mic.setCheckable(True)
         self.b_mic.setFixedHeight(24)
         self.b_mic.setStyleSheet(_BTN_GLASS)
         self.b_mic.clicked.connect(lambda: self.mic_mute_toggled.emit())
 
-        self.b_dnd = QPushButton("Fokus DND")
+        self.b_dnd = QPushButton(tr("btn_dnd"))
         self.b_dnd.setCheckable(True)
         self.b_dnd.setFixedHeight(24)
         self.b_dnd.setStyleSheet(_BTN_GLASS)
         self.b_dnd.clicked.connect(self._on_dnd)
 
-        self.b_tele = QPushButton("Teleprompter")
+        self.b_tele = QPushButton(tr("btn_tele"))
         self.b_tele.setFixedHeight(24)
         self.b_tele.setStyleSheet(_BTN_GLASS)
         self.b_tele.clicked.connect(lambda: self.teleprompter_requested.emit(self.notes_edit.toPlainText()))
@@ -725,8 +763,8 @@ class FocusProductivityWidget(QWidget):
         right = QVBoxLayout()
         right.setSpacing(5)
         rn_hdr = QHBoxLayout()
-        self.b_notes_tab = QPushButton("Catatan / Skrip")
-        self.b_rem_tab = QPushButton("Pengingat")
+        self.b_notes_tab = QPushButton(tr("tab_notes"))
+        self.b_rem_tab = QPushButton(tr("tab_reminders"))
         for b, idx in ((self.b_notes_tab, 0), (self.b_rem_tab, 1)):
             b.setFixedHeight(20)
             b.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -768,6 +806,18 @@ class FocusProductivityWidget(QWidget):
         self._set_mode("pomodoro")
         self._switch_right_tab(0)
         self._render_reminders()
+
+    def apply_language(self):
+        self.b_pomo.setText(tr("mode_pomodoro"))
+        self.b_sw.setText(tr("mode_stopwatch"))
+        self.b_start.setText(tr("btn_pause") if self.running else tr("btn_start"))
+        self.b_reset.setText(tr("btn_reset"))
+        self.b_caffeine.setText(tr("btn_keep_awake"))
+        self.b_mic.setText(tr("btn_mic_muted") if self.mic_muted else tr("btn_mic_active"))
+        self.b_dnd.setText(tr("btn_dnd"))
+        self.b_tele.setText(tr("btn_tele"))
+        self.b_notes_tab.setText(tr("tab_notes"))
+        self.b_rem_tab.setText(tr("tab_reminders"))
 
     def _switch_right_tab(self, idx: int):
         self.r_stack.setCurrentIndex(idx)
@@ -846,7 +896,7 @@ class FocusProductivityWidget(QWidget):
     def set_mic_muted_ui(self, muted: bool):
         self.mic_muted = muted
         self.b_mic.setChecked(muted)
-        self.b_mic.setText("Mic Bisukan" if muted else "Mic Aktif")
+        self.b_mic.setText(tr("btn_mic_muted") if muted else tr("btn_mic_active"))
         self.b_mic.setStyleSheet(_BTN_ACTIVE if muted else _BTN_GLASS)
 
     def _on_dnd(self, checked: bool):
@@ -1014,42 +1064,52 @@ class NotchToolsSubpanel(QWidget):
         info_row.addWidget(self.ai_pill, stretch=1)
         root.addLayout(info_row)
 
-        # Row 2: Window Snapping (khas Rectangle/Notchy)
         snap_row = QHBoxLayout()
         snap_row.setSpacing(4)
-        snap_lbl = QLabel("Snap:")
-        snap_lbl.setStyleSheet("color: rgba(255,255,255,0.52); font-size: 9px; font-weight: 600;")
-        snap_row.addWidget(snap_lbl)
-        for text, zone in (("Kiri", "left"), ("Kanan", "right"), ("Atas", "top"), ("Tengah", "center"), ("Penuh", "maximize")):
-            b = QPushButton(text)
+        self.snap_lbl = QLabel(tr("snap_lbl"))
+        self.snap_lbl.setStyleSheet("color: rgba(255,255,255,0.52); font-size: 9px; font-weight: 600;")
+        snap_row.addWidget(self.snap_lbl)
+        self._snap_btns: list[tuple[QPushButton, str]] = []
+        for key, zone in (("snap_left", "left"), ("snap_right", "right"), ("snap_top", "top"), ("snap_center", "center"), ("snap_max", "maximize")):
+            b = QPushButton(tr(key))
             b.setFixedHeight(22)
             b.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             b.setStyleSheet(_BTN_GLASS)
             b.clicked.connect(lambda checked=False, z=zone: self.snap_requested.emit(z))
             snap_row.addWidget(b, stretch=1)
+            self._snap_btns.append((b, key))
         root.addLayout(snap_row)
 
-        # Row 3: Quick Power Utilities (Kamera, Kunci Bersih, Terminal, Eyedropper, Palette)
         util_row = QHBoxLayout()
         util_row.setSpacing(5)
-        for label, sig in (
-            ("Kamera", self.camera_requested),
-            ("Lap Layar", self.clean_lock_requested),
-            ("Terminal", self.terminal_requested),
-            ("Palet", self.palette_requested),
+        self._util_btns: list[tuple[QPushButton, str]] = []
+        for key, sig in (
+            ("tool_camera", self.camera_requested),
+            ("tool_clean", self.clean_lock_requested),
+            ("tool_terminal", self.terminal_requested),
+            ("tool_palette", self.palette_requested),
         ):
-            b = QPushButton(label)
+            b = QPushButton(tr(key))
             b.setFixedHeight(24)
             b.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             b.setStyleSheet(_BTN_GLASS)
             b.clicked.connect(sig.emit)
             util_row.addWidget(b, stretch=1)
+            self._util_btns.append((b, key))
         root.addLayout(util_row)
 
+    def apply_language(self):
+        self.snap_lbl.setText(tr("snap_lbl"))
+        for b, key in self._snap_btns:
+            b.setText(tr(key))
+        for b, key in self._util_btns:
+            b.setText(tr(key))
+
     def refresh_ai_badge(self):
-        items = scan_local_ai_usage()
+        """Instant 0ms cache read — os.walk hanya berjalan di background daemon thread!"""
+        items = get_cached_ai_usage()
         if not items:
-            self.ai_pill.setText("AI: Siap")
+            self.ai_pill.setText("AI: Ready")
             return
         total_sess = sum(it["sessions_24h"] for it in items)
         tip = "\n".join(f"{it['name']}: {it['sessions_24h']} log ({it['kb_24h']} KB)" for it in items)
@@ -1582,7 +1642,11 @@ class EdgeFloatingHudPopup(QWidget):
 
 
 class NotchCommandPalette(QWidget):
-    """Notchy Command Palette (Alt+K / Ctrl+Shift+K): lompat ke tab, jalankan aksi, atau Search/Translate."""
+    """
+    Universal Command Palette Geds N&D (Ctrl+Shift+K):
+    Mencakup seluruh aplikasi terinstal, jendela berjalan, aksi Notch, riwayat clipboard,
+    snippets, file Shelf & Downloads terbaru, pengingat, kalkulator instan, serta Search/Translate web.
+    """
 
     action_triggered = pyqtSignal(str)
 
@@ -1590,53 +1654,67 @@ class NotchCommandPalette(QWidget):
         super().__init__(parent)
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setFixedSize(480, 320)
+        self.setFixedSize(560, 390)
         self._opened_ts = 0.0
+        self._data_provider = None
+        self._icon_provider = QFileIconProvider()
+        self._icon_cache: dict[str, QIcon] = {}
+        self._dynamic_snapshot: dict = {}
 
         self.commands = [
-            ("Tab: Musik & Lirik", "tab:music"),
-            ("Tab: Sound Mixer Per-Aplikasi", "tab:mixer"),
-            ("Tab: File & Screenshot Shelf", "tab:tray"),
-            ("Tab: Riwayat Clipboard & Snippets", "tab:clipboard"),
-            ("Tab: Fokus, Pomodoro & Catatan", "tab:focus"),
-            ("Tab: Kalender, Alat, Snap & AI", "tab:utility"),
-            ("Aksi: Ambil Screenshot Area (Stage ke Shelf)", "act:capture"),
-            ("Aksi: Pemilih Warna Layar (Color Eyedropper)", "act:eyedropper"),
-            ("Aksi: Buka Camera Mirror", "act:camera"),
-            ("Aksi: Toggle Keep Awake (Anti-Tidur)", "act:caffeine"),
-            ("Aksi: Toggle Bisukan Mikrofon Global", "act:mic_mute"),
-            ("Aksi: Buka Notch Terminal (PowerShell)", "act:terminal"),
-            ("Aksi: Mode Bersihkan Layar & Keyboard", "act:clean_lock"),
-            ("Aksi: Snap Jendela ke Kiri Layar", "snap:left"),
-            ("Aksi: Snap Jendela ke Kanan Layar", "snap:right"),
-            ("Aksi: Buka Pengaturan Geds N&D", "act:settings"),
+            ("Tab: Musik & Lirik", "Notch Tab", "tab:music"),
+            ("Tab: Sound Mixer Per-Aplikasi", "Notch Tab", "tab:mixer"),
+            ("Tab: File & Screenshot Shelf", "Notch Tab", "tab:tray"),
+            ("Tab: Riwayat Clipboard & Snippets", "Notch Tab", "tab:clipboard"),
+            ("Tab: Fokus, Pomodoro & Catatan", "Notch Tab", "tab:focus"),
+            ("Tab: Kalender, Alat, Snap & AI", "Notch Tab", "tab:utility"),
+            ("Ambil Screenshot Area (Stage ke Shelf)", "Aksi Notch", "act:capture"),
+            ("Pemilih Warna Layar (Color Eyedropper)", "Aksi Notch", "act:eyedropper"),
+            ("Buka Camera Mirror", "Aksi Notch", "act:camera"),
+            ("Toggle Keep Awake (Anti-Tidur)", "Aksi Notch", "act:caffeine"),
+            ("Toggle Bisukan Mikrofon Global", "Aksi Notch", "act:mic_mute"),
+            ("Toggle Fokus DND (Jangan Ganggu)", "Aksi Notch", "act:dnd"),
+            ("Buka Zoom Teleprompter", "Aksi Notch", "act:teleprompter"),
+            ("Buka Notch Terminal (PowerShell)", "Aksi Notch", "act:terminal"),
+            ("Mode Bersihkan Layar & Keyboard", "Aksi Notch", "act:clean_lock"),
+            ("Snap Jendela ke Kiri Layar", "Window Snap", "snap:left"),
+            ("Snap Jendela ke Kanan Layar", "Window Snap", "snap:right"),
+            ("Snap Jendela ke Atas / Tengah / Penuh", "Window Snap", "snap:maximize"),
+            ("Buka Geds Spotlight Search (Alt+Space)", "Geds N&D", "act:spotlight"),
+            ("Buka Pengaturan Geds N&D", "Geds N&D", "act:settings"),
         ]
 
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 12, 12, 12)
         card = QFrame()
-        card.setStyleSheet("QFrame { background: rgba(18, 20, 28, 244); border: 1px solid rgba(255,255,255,0.16); border-radius: 16px; }")
+        card.setObjectName("paletteCard")
+        card.setStyleSheet("QFrame#paletteCard { background: rgba(16, 18, 26, 245); border: 1px solid rgba(255,255,255,0.16); border-radius: 16px; }")
         sh = QGraphicsDropShadowEffect(self)
-        sh.setBlurRadius(28)
-        sh.setColor(QColor(0, 0, 0, 175))
+        sh.setBlurRadius(30)
+        sh.setColor(QColor(0, 0, 0, 180))
         card.setGraphicsEffect(sh)
 
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setContentsMargins(12, 10, 12, 8)
         lay.setSpacing(8)
 
         self.in_edit = QLineEdit()
-        self.in_edit.setPlaceholderText("Command Palette  •  Ketik aksi, tab, atau ?pertanyaan untuk cari web...")
+        self.in_edit.setPlaceholderText(tr("palette_placeholder"))
+        self.in_edit.setFixedHeight(34)
         self.in_edit.setStyleSheet(_INPUT_GLASS)
         self.in_edit.textChanged.connect(self._populate)
         self.in_edit.returnPressed.connect(self._run_selected)
         lay.addWidget(self.in_edit)
 
         self.list_w = QListWidget()
+        self.list_w.setIconSize(QSize(20, 20))
+        self.list_w.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.list_w.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.list_w.setStyleSheet("""
             QListWidget { background: transparent; border: none; color: #FFFFFF; font-size: 12px; outline: none; }
-            QListWidget::item { padding: 7px 10px; border-radius: 8px; }
+            QListWidget::item { padding: 6px 10px; border-radius: 8px; margin-bottom: 2px; }
             QListWidget::item:selected { background: #0A84FF; color: #FFFFFF; }
+            QListWidget::item:hover:!selected { background: rgba(255,255,255,0.08); }
             QScrollBar:vertical { background: transparent; width: 4px; margin: 4px 1px; }
             QScrollBar::handle:vertical { background: rgba(255,255,255,0.28); border-radius: 2px; min-height: 20px; }
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }
@@ -1644,10 +1722,44 @@ class NotchCommandPalette(QWidget):
         """)
         self.list_w.itemActivated.connect(lambda _: self._run_selected())
         lay.addWidget(self.list_w, stretch=1)
+
+        self.footer_lbl = QLabel("Geds N&D Universal Command Palette  •  Enter Jalankan  •  Esc Tutup")
+        self.footer_lbl.setStyleSheet(f"border: none; background: transparent; color: rgba(255,255,255,0.45); font-size: 10px; font-family: {FONT_FAMILY}; padding: 0 4px;")
+        lay.addWidget(self.footer_lbl)
+
         root.addWidget(card)
+        APP_CATALOG.ensure_indexed_async()
         self._populate("")
 
+    def apply_language(self):
+        self.in_edit.setPlaceholderText(tr("palette_placeholder"))
+
+    def set_context_provider(self, fn):
+        """Menghubungkan palette ke data live Notch (running windows, clipboard, snippets, shelf, downloads)."""
+        self._data_provider = fn
+
+    def _get_file_icon(self, path: str) -> QIcon | None:
+        if not path or not os.path.exists(path):
+            return None
+        if path in self._icon_cache:
+            return self._icon_cache[path]
+        try:
+            ic = self._icon_provider.icon(QFileInfo(path))
+            if len(self._icon_cache) < 180:
+                self._icon_cache[path] = ic
+            return ic
+        except Exception:
+            return None
+
     def show_palette(self, screen):
+        if callable(self._data_provider):
+            try:
+                self._dynamic_snapshot = self._data_provider() or {}
+            except Exception:
+                self._dynamic_snapshot = {}
+        else:
+            self._dynamic_snapshot = {}
+
         if screen:
             g = screen.geometry()
             self.move(g.x() + (g.width() - self.width()) // 2, g.y() + 48)
@@ -1659,19 +1771,107 @@ class NotchCommandPalette(QWidget):
         self.activateWindow()
         self.in_edit.setFocus()
 
+    def _add_item(self, label: str, badge: str, payload: str, icon: QIcon | None = None):
+        it = QListWidgetItem(f"{label}    [{badge}]")
+        if icon and not icon.isNull():
+            it.setIcon(icon)
+        it.setData(Qt.ItemDataRole.UserRole, payload)
+        self.list_w.addItem(it)
+
+    @staticmethod
+    def _matches(q_tokens: list[str], *fields: str) -> bool:
+        if not q_tokens:
+            return True
+        hay = " ".join(f.lower() for f in fields if f)
+        return all(tok in hay for tok in q_tokens)
+
     def _populate(self, text: str):
         self.list_w.clear()
-        q = text.strip().lower()
-        for title, code in self.commands:
-            if not q or q in title.lower() or q in code.lower():
-                it = QListWidgetItem(title)
-                it.setData(Qt.ItemDataRole.UserRole, code)
-                self.list_w.addItem(it)
-        if q:
-            it_w = QListWidgetItem(f'Cari di Google: "{text.strip()}"')
-            it_w.setData(Qt.ItemDataRole.UserRole, f"web:{text.strip()}")
-            self.list_w.addItem(it_w)
-        if self.list_w.count() > 0:
+        raw = text.strip()
+        q = raw.lower()
+        q_tokens = q.split() if q else []
+        ctx = self._dynamic_snapshot
+
+        # 1. Kalkulator Instan & URL Langsung
+        if raw:
+            calc_val = try_evaluate_math(raw)
+            if calc_val is not None:
+                self._add_item(f"= {calc_val}", "Kalkulator (Enter Salin)", f"clip:{calc_val.replace(',', '')}")
+            if URL_PATTERN.match(raw):
+                url = raw if raw.startswith(("http://", "https://")) else f"https://{raw}"
+                self._add_item(f"Buka URL: {raw}", "Web", f"url:{url}")
+
+        # 2. Aksi & Tab Notch (prioritas tinggi saat kosong atau cocok)
+        for title, badge, code in self.commands:
+            if self._matches(q_tokens, title, badge, code):
+                self._add_item(title, badge, code)
+
+        # 3. Jendela Aplikasi yang Sedang Berjalan (Fokus instan!)
+        for w in ctx.get("running_windows", []):
+            w_title = w.get("title", "")
+            exe = w.get("exe", "")
+            if self._matches(q_tokens, w_title, exe, "running jendela fokus"):
+                short = w_title if len(w_title) <= 44 else w_title[:41] + "..."
+                self._add_item(short, f"Berjalan • {exe}", f"hwnd:{w.get('hwnd', 0)}")
+
+        # 4. File Shelf & Unduhan Terbaru
+        for fp in ctx.get("shelf_files", []):
+            bn = os.path.basename(fp)
+            if self._matches(q_tokens, bn, "shelf file"):
+                self._add_item(bn, "File Shelf", f"open_path:{fp}", self._get_file_icon(fp))
+
+        for fp in ctx.get("recent_downloads", []):
+            bn = os.path.basename(fp)
+            if self._matches(q_tokens, bn, "downloads unduhan"):
+                self._add_item(bn, "Unduhan", f"open_path:{fp}", self._get_file_icon(fp))
+
+        # 5. Snippets & Riwayat Clipboard
+        for sn in ctx.get("snippets", []):
+            stitle = sn.get("title", "Snippet")
+            stext = sn.get("text", "")
+            if self._matches(q_tokens, stitle, stext, "snippet"):
+                self._add_item(f"{stitle}: {stext[:30]}", "Snippet (Salin)", f"clip:{stext}")
+
+        for cb_txt in ctx.get("clipboard", []):
+            clean = cb_txt.replace("\r", " ").replace("\n", " ")
+            if self._matches(q_tokens, clean, "clipboard klip"):
+                self._add_item(clean[:44], "Clipboard (Salin)", f"clip:{cb_txt}")
+
+        # 6. Pengingat (Reminders)
+        for rem in ctx.get("reminders", []):
+            rtxt = rem.get("text", "")
+            if rtxt and self._matches(q_tokens, rtxt, "reminder pengingat"):
+                self._add_item(rtxt, "Pengingat", "tab:focus")
+
+        # 7. Seluruh Aplikasi Terinstal, Start Menu, Pengaturan Windows & Tools
+        app_matches = 0
+        max_apps = 22 if q_tokens else 10
+        for item in APP_CATALOG.get_items():
+            name = item.get("name", "")
+            cat = item.get("category", "Aplikasi")
+            path = item.get("path", "")
+            itype = item.get("type", "")
+            if self._matches(q_tokens, name, cat, path):
+                ic = self._get_file_icon(path) if itype == "lnk" else None
+                payload = f"win_action:{path}" if itype == "action" else f"open_path:{path}"
+                self._add_item(name, cat, payload, ic)
+                app_matches += 1
+                if app_matches >= max_apps:
+                    break
+
+        # 8. Pencarian Web & Terjemahan Cepat
+        if raw:
+            clean_q = raw[1:].strip() if raw.startswith("?") else raw
+            if clean_q:
+                self._add_item(f'Cari di Google: "{clean_q}"', "Web Search", f"web:{clean_q}")
+                self._add_item(f'Terjemahkan ke Indonesia: "{clean_q}"', "Translate ID", f"tr_id:{clean_q}")
+                self._add_item(f'Terjemahkan ke Inggris: "{clean_q}"', "Translate EN", f"tr_en:{clean_q}")
+
+        if self.list_w.count() == 0:
+            empty = QListWidgetItem(tr("palette_empty"))
+            empty.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.list_w.addItem(empty)
+        else:
             self.list_w.setCurrentRow(0)
 
     def _run_selected(self):
@@ -1680,10 +1880,33 @@ class NotchCommandPalette(QWidget):
             return
         code = it.data(Qt.ItemDataRole.UserRole)
         self.hide()
-        if isinstance(code, str) and code.startswith("web:"):
+        if not code:
+            return
+        code = str(code)
+        if code.startswith("web:"):
             webbrowser.open("https://www.google.com/search?q=" + urllib.parse.quote_plus(code[4:]))
-        elif code:
-            self.action_triggered.emit(str(code))
+        elif code.startswith("tr_id:"):
+            webbrowser.open("https://translate.google.com/?sl=auto&tl=id&text=" + urllib.parse.quote_plus(code[6:]))
+        elif code.startswith("tr_en:"):
+            webbrowser.open("https://translate.google.com/?sl=auto&tl=en&text=" + urllib.parse.quote_plus(code[6:]))
+        elif code.startswith("url:"):
+            webbrowser.open(code[4:])
+        elif code.startswith("clip:"):
+            cb = QApplication.clipboard()
+            if cb:
+                cb.setText(code[5:])
+            self.action_triggered.emit(f"notice:Disalin:{code[5:24]}")
+        elif code.startswith("open_path:"):
+            p = code[10:]
+            try:
+                os.startfile(p)
+            except Exception:
+                try:
+                    subprocess.Popen(p, shell=True)
+                except Exception:
+                    pass
+        else:
+            self.action_triggered.emit(code)
 
     def keyPressEvent(self, event: QKeyEvent):
         k = event.key()

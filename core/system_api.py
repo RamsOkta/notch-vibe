@@ -15,8 +15,13 @@ Mesin sistem murni Win32/ctypes tanpa dependensi pihak ketiga berat:
 
 import os
 import sys
+import re
+import ast
+import math
+import time
 import json
 import uuid
+import threading
 import ctypes
 from ctypes import wintypes
 
@@ -28,6 +33,7 @@ from core.config import (
     LEGACY_DOCK_CONFIG_FILE,
     DOCK_BASE_ICON_SIZE,
 )
+from core.i18n import set_app_language
 
 if IS_WINDOWS:
     user32 = ctypes.windll.user32
@@ -1837,6 +1843,28 @@ def snap_window(hwnd: int, zone: str) -> bool:
         return False
 
 
+def execute_system_action(action_id: str) -> bool:
+    """Menjalankan aksi daya/kunci Windows secara seragam dari Spotlight maupun Command Palette."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        if action_id == "cmd_lock":
+            user32.LockWorkStation()
+            return True
+        if action_id == "cmd_shutdown":
+            os.system("shutdown /s /t 0")
+            return True
+        if action_id == "cmd_restart":
+            os.system("shutdown /r /t 0")
+            return True
+        if action_id == "cmd_sleep":
+            ctypes.windll.PowrProf.SetSuspendState(0, 1, 0)
+            return True
+    except Exception:
+        pass
+    return False
+
+
 class NetworkSpeedMonitor:
     """Pengukur kecepatan Unduh & Unggah jaringan real-time murni Win32 iphlpapi.dll."""
 
@@ -1921,13 +1949,17 @@ class NetworkSpeedMonitor:
         return round((drx / 1024.0) / dt, 1), round((dtx / 1024.0) / dt, 1)
 
 
+_AI_CACHE: list[dict] = []
+_AI_CACHE_TS: float = 0.0
+_AI_SCAN_IN_FLIGHT: bool = False
+
+
 def scan_local_ai_usage() -> list[dict]:
     """
     Memindai statistik log lokal asisten AI yang terinstal di komputer pengguna
     (~/.claude, ~/.codex, ~/.cursor, ~/.gemini) tanpa mengirim data keluar.
     """
-    import time as _t
-    cutoff = _t.time() - 86400
+    cutoff = time.time() - 86400
     tools = [
         ("Antigravity / Gemini", os.path.expanduser(r"~\.gemini"), "Active"),
         ("Claude Code", os.path.expanduser(r"~\.claude"), "CLI"),
@@ -1942,9 +1974,9 @@ def scan_local_ai_usage() -> list[dict]:
         total_kb = 0.0
         try:
             for root, _, files in os.walk(folder):
-                if root.count(os.sep) - folder.count(os.sep) > 3:
+                if root.count(os.sep) - folder.count(os.sep) > 2:
                     continue
-                for f in files[:200]:
+                for f in files[:150]:
                     fp = os.path.join(root, f)
                     try:
                         st = os.stat(fp)
@@ -1953,7 +1985,7 @@ def scan_local_ai_usage() -> list[dict]:
                             total_kb += st.st_size / 1024.0
                     except Exception:
                         pass
-                if today_files >= 400:
+                if today_files >= 300:
                     break
         except Exception:
             pass
@@ -1966,12 +1998,232 @@ def scan_local_ai_usage() -> list[dict]:
     return summary
 
 
+def get_cached_ai_usage(on_ready=None) -> list[dict]:
+    """
+    Non-blocking (<0.05ms) di thread UI! Mengembalikan hasil cache seketika,
+    dan memperbarui di background thread jika cache lebih tua dari 60 detik.
+    """
+    global _AI_CACHE, _AI_CACHE_TS, _AI_SCAN_IN_FLIGHT
+    now = time.monotonic()
+    if (now - _AI_CACHE_TS > 60.0) and not _AI_SCAN_IN_FLIGHT:
+        _AI_SCAN_IN_FLIGHT = True
+
+        def _bg():
+            global _AI_CACHE, _AI_CACHE_TS, _AI_SCAN_IN_FLIGHT
+            try:
+                res = scan_local_ai_usage()
+                _AI_CACHE = res
+                _AI_CACHE_TS = time.monotonic()
+                if callable(on_ready):
+                    on_ready(res)
+            finally:
+                _AI_SCAN_IN_FLIGHT = False
+
+        threading.Thread(target=_bg, daemon=True).start()
+    return list(_AI_CACHE)
+
+
+# =============================================================================
+# 7C. Shared Safe Math Evaluator & App Catalog Indexer (Spotlight + Palette)
+# =============================================================================
+
+_SAFE_MATH_FUNCS = {
+    "sqrt": math.sqrt,
+    "abs": abs,
+    "round": round,
+    "sin": math.sin,
+    "cos": math.cos,
+    "tan": math.tan,
+    "log": math.log10,
+    "ln": math.log,
+    "pow": pow,
+    "pi": math.pi,
+    "e": math.e,
+}
+
+URL_PATTERN = re.compile(
+    r"^(https?://)?([a-zA-Z0-9-]+\.)+(com|id|org|net|io|dev|ai|co|app|edu|gov|gg|me)(/.*)?$",
+    re.IGNORECASE,
+)
+
+
+def try_evaluate_math(expr: str) -> str | None:
+    """Mengevaluasi ekspresi matematika sederhana secara aman (bebas eval berbahaya)."""
+    clean = expr.strip()
+    if not clean or len(clean) > 64:
+        return None
+    if not re.search(r"\d", clean):
+        return None
+    if not re.search(r"[\+\-\*\/\%\^\(\)]|\b(sqrt|sin|cos|tan|log|ln)\b", clean):
+        return None
+
+    clean = clean.replace("^", "**").replace("×", "*").replace("÷", "/").replace(",", ".")
+    try:
+        tree = ast.parse(clean, mode="eval")
+    except Exception:
+        return None
+
+    def _eval(node):
+        if isinstance(node, ast.Expression):
+            return _eval(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return float(node.value)
+        if isinstance(node, ast.UnaryOp):
+            val = _eval(node.operand)
+            return +val if isinstance(node.op, ast.UAdd) else -val if isinstance(node.op, ast.USub) else 0.0
+        if isinstance(node, ast.BinOp):
+            left, right = _eval(node.left), _eval(node.right)
+            if isinstance(node.op, ast.Add):
+                return left + right
+            if isinstance(node.op, ast.Sub):
+                return left - right
+            if isinstance(node.op, ast.Mult):
+                return left * right
+            if isinstance(node.op, ast.Div):
+                return left / right
+            if isinstance(node.op, ast.FloorDiv):
+                return left // right
+            if isinstance(node.op, ast.Mod):
+                return left % right
+            if isinstance(node.op, ast.Pow):
+                if abs(right) > 1000:
+                    raise ValueError("Exponent too large")
+                return left ** right
+        if isinstance(node, ast.Name) and node.id in _SAFE_MATH_FUNCS:
+            val = _SAFE_MATH_FUNCS[node.id]
+            if isinstance(val, (int, float)):
+                return float(val)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            fn = _SAFE_MATH_FUNCS.get(node.func.id)
+            if callable(fn):
+                return float(fn(*[_eval(a) for a in node.args]))
+        raise ValueError("Unsupported expression")
+
+    try:
+        res = _eval(tree)
+        if math.isnan(res) or math.isinf(res):
+            return None
+        if abs(res - round(res)) < 1e-9:
+            return f"{int(round(res)):,}"
+        return f"{res:,.6f}".rstrip("0").rstrip(".")
+    except Exception:
+        return None
+
+
+class SharedAppCatalog:
+    """
+    Pengindeks Aplikasi & Perintah Windows Terpadu (1 background scan untuk Spotlight & Command Palette).
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._items: list[dict] = self.get_builtin_commands()
+        self._started = False
+
+    @staticmethod
+    def get_builtin_commands() -> list[dict]:
+        return [
+            {"name": "Pengaturan Windows (Settings)", "path": "ms-settings:", "type": "settings", "category": "Pengaturan Sistem", "desc": "Pusat pengaturan utama Windows"},
+            {"name": "Wi-Fi & Jaringan Internet", "path": "ms-settings:network-wifi", "type": "settings", "category": "Jaringan", "desc": "Kelola koneksi Wi-Fi dan adapter"},
+            {"name": "Bluetooth & Perangkat", "path": "ms-settings:bluetooth", "type": "settings", "category": "Perangkat", "desc": "Hubungkan headphone, mouse, dan printer"},
+            {"name": "Tampilan & Layar (Display)", "path": "ms-settings:display", "type": "settings", "category": "Tampilan", "desc": "Resolusi layar, refresh rate, kecerahan"},
+            {"name": "Suara & Volume (Sound)", "path": "ms-settings:sound", "type": "settings", "category": "Audio", "desc": "Pengaturan speaker dan mikrofon"},
+            {"name": "Baterai & Mode Hemat Daya", "path": "ms-settings:powersleep", "type": "settings", "category": "Daya", "desc": "Status baterai, tidur, dan layar mati"},
+            {"name": "Penyimpanan (Storage Sense)", "path": "ms-settings:storagesense", "type": "settings", "category": "Sistem", "desc": "Pembersihan disk dan file sementara"},
+            {"name": "Personalisasi & Tema", "path": "ms-settings:personalization", "type": "settings", "category": "Personalisasi", "desc": "Ganti wallpaper, warna aksen, tema"},
+            {"name": "Mode Gelap / Terang (Colors)", "path": "ms-settings:personalization-colors", "type": "settings", "category": "Personalisasi", "desc": "Pilih mode warna gelap atau terang"},
+            {"name": "Aplikasi Terinstal (Installed Apps)", "path": "ms-settings:appsfeatures", "type": "settings", "category": "Aplikasi", "desc": "Hapus atau kelola aplikasi Windows"},
+            {"name": "Windows Update", "path": "ms-settings:windowsupdate", "type": "settings", "category": "Pembaruan", "desc": "Periksa dan instal pembaruan keamanan"},
+            {"name": "Keamanan Windows (Defender)", "path": "windowsdefender:", "type": "settings", "category": "Keamanan", "desc": "Perlindungan virus dan firewall"},
+            {"name": "Activity Monitor / Task Manager", "path": "taskmgr.exe", "type": "cmd", "category": "Alat Sistem", "desc": "Pantau CPU, RAM, disk, dan proses berjalan"},
+            {"name": "Terminal / PowerShell", "path": "powershell.exe", "type": "cmd", "category": "Terminal", "desc": "Konsol baris perintah PowerShell"},
+            {"name": "Command Prompt (CMD)", "path": "cmd.exe", "type": "cmd", "category": "Terminal", "desc": "Windows Command Processor klasik"},
+            {"name": "Control Panel", "path": "control.exe", "type": "cmd", "category": "Panel Kontrol", "desc": "Panel kontrol klasik Windows"},
+            {"name": "Registry Editor (Regedit)", "path": "regedit.exe", "type": "cmd", "category": "Alat Admin", "desc": "Konfigurasi registry sistem Windows"},
+            {"name": "Device Manager", "path": "devmgmt.msc", "type": "cmd", "category": "Hardware", "desc": "Kelola driver dan perangkat keras PC"},
+            {"name": "Disk Management", "path": "diskmgmt.msc", "type": "cmd", "category": "Penyimpanan", "desc": "Kelola partisi SSD/HDD"},
+            {"name": "Services (Layanan Windows)", "path": "services.msc", "type": "cmd", "category": "Alat Admin", "desc": "Kelola layanan latar belakang Windows"},
+            {"name": "Kalkulator (Calculator)", "path": "calc.exe", "type": "cmd", "category": "Utilitas", "desc": "Kalkulator standar & ilmiah"},
+            {"name": "Notepad", "path": "notepad.exe", "type": "cmd", "category": "Utilitas", "desc": "Editor teks cepat"},
+            {"name": "Snipping Tool (Tangkapan Layar)", "path": "ms-screenclip:", "type": "cmd", "category": "Utilitas", "desc": "Ambil screenshot layar"},
+            {"name": "Paint", "path": "mspaint.exe", "type": "cmd", "category": "Utilitas", "desc": "Edit gambar sederhana"},
+            {"name": "Disk Cleanup (Pembersih Disk)", "path": "cleanmgr.exe", "type": "cmd", "category": "Pemeliharaan", "desc": "Hapus file sampah sistem"},
+            {"name": "Finder / File Explorer", "path": "explorer.exe", "type": "cmd", "category": "Folder", "desc": "Jelajahi file dan folder Anda"},
+            {"name": "Folder Unduhan (Downloads)", "path": "shell:Downloads", "type": "shell", "category": "Folder", "desc": "Buka folder unduhan browser"},
+            {"name": "Folder Dokumen (Documents)", "path": "shell:Personal", "type": "shell", "category": "Folder", "desc": "Buka folder dokumen pribadi"},
+            {"name": "Folder Gambar (Pictures)", "path": "shell:My Pictures", "type": "shell", "category": "Folder", "desc": "Buka koleksi foto dan gambar"},
+            {"name": "Tempat Sampah (Trash / Recycle Bin)", "path": "shell:RecycleBinFolder", "type": "shell", "category": "Folder", "desc": "Lihat atau kosongkan file terhapus"},
+            {"name": "Kunci Komputer (Lock PC)", "path": "cmd_lock", "type": "action", "category": "Daya & Akun", "desc": "Kunci layar seketika (Win + L)"},
+            {"name": "Tidur (Sleep)", "path": "cmd_sleep", "type": "action", "category": "Daya", "desc": "Hemat baterai tanpa menutup aplikasi"},
+            {"name": "Muat Ulang (Restart PC)", "path": "cmd_restart", "type": "action", "category": "Daya", "desc": "Nyalakan ulang komputer"},
+            {"name": "Matikan Laptop (Shut Down)", "path": "cmd_shutdown", "type": "action", "category": "Daya", "desc": "Matikan daya komputer secara aman"},
+        ]
+
+    def ensure_indexed_async(self):
+        if self._started:
+            return
+        self._started = True
+        threading.Thread(target=self._scan_worker, daemon=True).start()
+
+    def _scan_worker(self):
+        scan_folders = [
+            r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs",
+            os.path.expanduser(r"~\AppData\Roaming\Microsoft\Windows\Start Menu\Programs"),
+            os.path.expanduser(r"~\Desktop"),
+        ]
+        discovered = []
+        builtins = self.get_builtin_commands()
+        seen_names = {it["name"].lower() for it in builtins}
+
+        for folder in scan_folders:
+            if not os.path.exists(folder):
+                continue
+            try:
+                for root, _, files in os.walk(folder):
+                    for f in files:
+                        fl = f.lower()
+                        if fl.endswith((".lnk", ".url", ".exe")):
+                            name = os.path.splitext(f)[0]
+                            clean_name = name.replace("-", " ").strip()
+                            lower_name = clean_name.lower()
+                            if (
+                                not clean_name
+                                or lower_name in seen_names
+                                or "uninstall" in lower_name
+                                or lower_name == "help"
+                            ):
+                                continue
+                            seen_names.add(lower_name)
+                            full_path = os.path.join(root, f)
+                            discovered.append({
+                                "name": clean_name,
+                                "path": full_path,
+                                "type": "lnk",
+                                "category": "Aplikasi",
+                                "desc": full_path,
+                            })
+            except Exception:
+                pass
+
+        with self._lock:
+            self._items = builtins + discovered
+
+    def get_items(self) -> list[dict]:
+        self.ensure_indexed_async()
+        with self._lock:
+            return list(self._items)
+
+
+APP_CATALOG = SharedAppCatalog()
+
+
 # =============================================================================
 # 8. Unified Geds N&D Configuration Manager
 # =============================================================================
 
 DEFAULT_GEDS_CONFIG = {
     "theme": "dark_glass",                  # 'dark_glass', 'light_glass', 'oled_black'
+    "language": "auto",                     # 'auto', 'id', 'en', 'ja'
     "performance_mode": "auto",             # 'auto', 'battery', 'ultra'
     "monitor_index": 0,                     # 0 = Primary monitor
     "dock": {
@@ -2108,6 +2360,7 @@ def load_config() -> dict:
                 if resolved:
                     it["match_exe"] = resolved
 
+    set_app_language(cfg.get("language", "auto"))
     return cfg
 
 

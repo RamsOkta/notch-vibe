@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.config import FONT_FAMILY, UI_FONT
+from core.i18n import tr
 from widgets.icon_buttons import MediaIconButton
 
 
@@ -533,7 +534,7 @@ class AirDropShelfWidget(QWidget):
         hdr = QHBoxLayout()
         hdr.setContentsMargins(2, 0, 2, 0)
         hdr.setSpacing(5)
-        self.lbl_title = QLabel("Shelf  •  Seret file atau klik kanan konversi/zip")
+        self.lbl_title = QLabel(tr("shelf_header"))
         self.lbl_title.setFont(QFont(UI_FONT, 8, QFont.Weight.Medium))
         self.lbl_title.setStyleSheet(f"color: rgba(255, 255, 255, 0.62); font-family: {FONT_FAMILY};")
         hdr.addWidget(self.lbl_title)
@@ -548,7 +549,7 @@ class AirDropShelfWidget(QWidget):
             }}
             QPushButton:hover {{ background: rgba(10, 132, 255, 0.78); color: #FFFFFF; }}
         """
-        self.btn_capture = QPushButton("Capture")
+        self.btn_capture = QPushButton(tr("btn_capture"))
         self.btn_capture.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.btn_capture.setFixedHeight(20)
         self.btn_capture.setStyleSheet(pill_ss)
@@ -556,7 +557,7 @@ class AirDropShelfWidget(QWidget):
         self.btn_capture.clicked.connect(self.capture_requested.emit)
         hdr.addWidget(self.btn_capture)
 
-        self.btn_eyedrop = QPushButton("Warna Hex")
+        self.btn_eyedrop = QPushButton(tr("btn_eyedrop"))
         self.btn_eyedrop.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.btn_eyedrop.setFixedHeight(20)
         self.btn_eyedrop.setStyleSheet(pill_ss)
@@ -564,7 +565,7 @@ class AirDropShelfWidget(QWidget):
         self.btn_eyedrop.clicked.connect(self.eyedropper_requested.emit)
         hdr.addWidget(self.btn_eyedrop)
 
-        self.btn_zip_all = QPushButton("Zip Semua")
+        self.btn_zip_all = QPushButton(tr("btn_zip_all"))
         self.btn_zip_all.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.btn_zip_all.setFixedHeight(20)
         self.btn_zip_all.setStyleSheet(pill_ss)
@@ -572,7 +573,7 @@ class AirDropShelfWidget(QWidget):
         self.btn_zip_all.hide()
         hdr.addWidget(self.btn_zip_all)
 
-        self.btn_clear = QPushButton("Bersihkan")
+        self.btn_clear = QPushButton(tr("btn_clear"))
         self.btn_clear.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.btn_clear.setFixedHeight(20)
         self.btn_clear.setStyleSheet(f"""
@@ -608,7 +609,7 @@ class AirDropShelfWidget(QWidget):
         self.shelf_layout.setContentsMargins(2, 2, 2, 2)
         self.shelf_layout.setSpacing(8)
 
-        self.empty_placeholder = QLabel("Taruh file di sini untuk dipindahkan antar aplikasi\n(Klik 2x buka  •  Seret keluar untuk kirim ke WhatsApp / Browser)")
+        self.empty_placeholder = QLabel(tr("shelf_empty"))
         self.empty_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_placeholder.setFont(QFont(UI_FONT, 8))
         self.empty_placeholder.setStyleSheet(f"""
@@ -625,6 +626,17 @@ class AirDropShelfWidget(QWidget):
         root.addWidget(self.scroll, stretch=1)
         if self.staged_files:
             self._rebuild_chips()
+
+    def apply_language(self):
+        self.btn_capture.setText(tr("btn_capture"))
+        self.btn_eyedrop.setText(tr("btn_eyedrop"))
+        self.btn_zip_all.setText(tr("btn_zip_all"))
+        self.btn_clear.setText(tr("btn_clear"))
+        self.empty_placeholder.setText(tr("shelf_empty"))
+        if not self.staged_files:
+            self.lbl_title.setText(tr("shelf_header"))
+        else:
+            self.lbl_title.setText(tr("shelf_count", n=len(self.staged_files)))
 
     def zip_all_files(self):
         if not self.staged_files:
@@ -674,13 +686,13 @@ class AirDropShelfWidget(QWidget):
             self.shelf_layout.addWidget(self.empty_placeholder, stretch=1)
             self.btn_zip_all.hide()
             self.btn_clear.hide()
-            self.lbl_title.setText("Shelf  •  Seret file atau klik kanan konversi/zip")
+            self.lbl_title.setText(tr("shelf_header"))
             return
 
         self.empty_placeholder.hide()
         self.btn_zip_all.setVisible(len(self.staged_files) >= 1)
         self.btn_clear.show()
-        self.lbl_title.setText(f"Shelf  •  {len(self.staged_files)} file siap ditarik / dikonversi")
+        self.lbl_title.setText(tr("shelf_count", n=len(self.staged_files)))
 
         for fp in self.staged_files:
             pix = self.icon_provider.icon(QFileInfo(fp)).pixmap(64, 64)
