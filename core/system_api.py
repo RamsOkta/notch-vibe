@@ -1924,27 +1924,27 @@ def execute_system_action(action_id: str) -> bool:
 
 TERMINAL_THEMES: dict[str, dict] = {
     "macos_dark": {
-        "name": "macOS Dark Glass",
-        "bg": "#0D0F17",
-        "fg": "#E5E7EB",
+        "name": "macOS Terminal Dark",
+        "bg": "#121318",
+        "fg": "#F1F5F9",
         "accent": "#38BDF8",
-        "alpha": 238,
+        "alpha": 248,
         # 16 ANSI colors (#00 Black .. #15 Bright White) -> Win32 ColorTable00..15
         "palette": [
-            "#0D0F17", "#0A84FF", "#34D399", "#38BDF8",
-            "#FF453A", "#BF5AF2", "#FBBF24", "#E5E7EB",
-            "#4B5563", "#60A5FA", "#6EE7B7", "#7DD3FC",
+            "#121318", "#0A84FF", "#34D399", "#38BDF8",
+            "#FF453A", "#BF5AF2", "#FBBF24", "#F1F5F9",
+            "#64748B", "#60A5FA", "#6EE7B7", "#7DD3FC",
             "#FCA5A5", "#D8B4FE", "#FDE047", "#FFFFFF",
         ],
     },
     "oled_black": {
         "name": "Pure OLED Midnight",
-        "bg": "#000000",
+        "bg": "#06070A",
         "fg": "#F8FAFC",
         "accent": "#38BDF8",
-        "alpha": 246,
+        "alpha": 252,
         "palette": [
-            "#000000", "#3B82F6", "#10B981", "#06B6D4",
+            "#06070A", "#3B82F6", "#10B981", "#06B6D4",
             "#EF4444", "#A855F7", "#F59E0B", "#F8FAFC",
             "#64748B", "#60A5FA", "#34D399", "#22D3EE",
             "#F87171", "#C084FC", "#FBBF24", "#FFFFFF",
@@ -1955,7 +1955,7 @@ TERMINAL_THEMES: dict[str, dict] = {
         "bg": "#1E1F29",
         "fg": "#F8F8F2",
         "accent": "#BD93F9",
-        "alpha": 240,
+        "alpha": 248,
         "palette": [
             "#1E1F29", "#6272A4", "#50FA7B", "#8BE9FD",
             "#FF5555", "#BD93F9", "#FFB86C", "#F8F8F2",
@@ -1965,12 +1965,12 @@ TERMINAL_THEMES: dict[str, dict] = {
     },
     "emerald_matrix": {
         "name": "Emerald Matrix",
-        "bg": "#06110D",
+        "bg": "#081410",
         "fg": "#A7F3D0",
         "accent": "#10B981",
-        "alpha": 238,
+        "alpha": 248,
         "palette": [
-            "#06110D", "#059669", "#10B981", "#34D399",
+            "#081410", "#059669", "#10B981", "#34D399",
             "#F87171", "#6EE7B7", "#FBBF24", "#D1FAE5",
             "#065F46", "#34D399", "#6EE7B7", "#A7F3D0",
             "#FCA5A5", "#6EE7B7", "#FDE68A", "#ECFDF5",
@@ -1978,10 +1978,10 @@ TERMINAL_THEMES: dict[str, dict] = {
     },
     "nord_frost": {
         "name": "Nord Frost",
-        "bg": "#2E3440",
+        "bg": "#242933",
         "fg": "#ECEFF4",
         "accent": "#88C0D0",
-        "alpha": 242,
+        "alpha": 248,
         "palette": [
             "#2E3440", "#5E81AC", "#A3BE8C", "#88C0D0",
             "#BF616A", "#B48EAD", "#EBCB8B", "#E5E9F0",

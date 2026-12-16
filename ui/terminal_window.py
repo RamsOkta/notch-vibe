@@ -156,7 +156,7 @@ class _TerminalTabWidget(QTextEdit):
         self._hist_idx = -1
         self._pending_out_buf = ""
         self._user_name = getpass.getuser()
-        self._host_name = "MacBook"
+        self._host_name = "Geds-Terminal"
 
         self.setAcceptRichText(False)
         self.setUndoRedoEnabled(False)
@@ -171,7 +171,7 @@ class _TerminalTabWidget(QTextEdit):
 
         self._ready_fallback = QTimer(self)
         self._ready_fallback.setSingleShot(True)
-        self._ready_fallback.setInterval(700)
+        self._ready_fallback.setInterval(4500)
         self._ready_fallback.timeout.connect(self._ensure_initial_prompt)
 
         self.apply_theme(theme_key)
@@ -329,6 +329,12 @@ class _TerminalTabWidget(QTextEdit):
                 self._pending_out_buf = after.lstrip("\r\n")
                 self._append_prompt()
             return
+
+        if _READY_MARKER in self._pending_out_buf:
+            self._pending_out_buf = re.sub(rf"^{re.escape(_READY_MARKER)}\r?\n?", "", self._pending_out_buf, flags=re.MULTILINE)
+            self._pending_out_buf = self._pending_out_buf.replace(_READY_MARKER, "")
+            if not self._pending_out_buf:
+                return
 
         if _DONE_MARKER in self._pending_out_buf:
             before, rest = self._pending_out_buf.split(_DONE_MARKER, 1)
@@ -669,7 +675,7 @@ class GedsTerminalWindow(QWidget):
         tb_lay.setSpacing(8)
 
         left_box = QWidget()
-        left_box.setFixedWidth(120)
+        left_box.setFixedWidth(168)
         lb_lay = QHBoxLayout(left_box)
         lb_lay.setContentsMargins(0, 0, 0, 0)
         lb_lay.setSpacing(8)
@@ -684,14 +690,14 @@ class GedsTerminalWindow(QWidget):
         lb_lay.addStretch()
         tb_lay.addWidget(left_box)
 
-        # Judul Tengah khas Apple Terminal.app: "📁 folder — -zsh — 100×32"
+        # Judul Tengah khas Apple Terminal.app: "folder — -zsh — 110×25"
         self.title_lbl = QLabel("Terminal — -zsh — 100×30")
         self.title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.title_lbl.setFont(QFont(UI_FONT, 10, QFont.Weight.DemiBold))
         tb_lay.addWidget(self.title_lbl, stretch=1)
 
         right_box = QWidget()
-        right_box.setMinimumWidth(120)
+        right_box.setFixedWidth(168)
         rb_lay = QHBoxLayout(right_box)
         rb_lay.setContentsMargins(0, 0, 0, 0)
         rb_lay.setSpacing(6)
@@ -702,7 +708,7 @@ class GedsTerminalWindow(QWidget):
         self.btn_new_tab.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.btn_new_tab.setToolTip("New Tab (PowerShell / CMD)")
         new_menu = QMenu(self.btn_new_tab)
-        new_menu.setStyleSheet(f"QMenu {{ background: #1C1E26; color: #FFF; border: 1px solid rgba(255,255,255,0.16); border-radius: 8px; padding: 4px; font-family: {FONT_FAMILY}; font-size: 11px; }} QMenu::item {{ padding: 5px 14px; border-radius: 5px; }} QMenu::item:selected {{ background: #0A84FF; }}")
+        new_menu.setStyleSheet(f"QMenu {{ background: #1C1E26; color: #FFF; border: 1px solid rgba(255,255,255,0.16); border-radius: 8px; padding: 4px; font-family: {UI_FONT}; font-size: 11px; }} QMenu::item {{ padding: 5px 14px; border-radius: 5px; }} QMenu::item:selected {{ background: #0A84FF; }}")
         act_ps = new_menu.addAction("New PowerShell Tab (-zsh style)")
         act_ps.triggered.connect(lambda: self.add_tab("powershell"))
         act_cmd = new_menu.addAction("New Command Prompt Tab (CMD)")
@@ -711,6 +717,7 @@ class GedsTerminalWindow(QWidget):
 
         self.cmb_theme = QComboBox()
         self.cmb_theme.setFixedHeight(22)
+        self.cmb_theme.setMaximumWidth(136)
         for k, v in TERMINAL_THEMES.items():
             if k != "windows_default":
                 self.cmb_theme.addItem(v["name"], k)
@@ -786,7 +793,7 @@ class GedsTerminalWindow(QWidget):
         """)
         self.tab_strip.setStyleSheet(f"background-color: {strip_bg}; border-top: 1px solid rgba(255,255,255,0.06);")
         self.sep.setStyleSheet("background-color: rgba(255, 255, 255, 0.08); border: none;")
-        self.title_lbl.setStyleSheet(f"color: rgba(255, 255, 255, 0.86); font-family: {FONT_FAMILY}; background: transparent;")
+        self.title_lbl.setStyleSheet(f"color: rgba(255, 255, 255, 0.88); font-family: {UI_FONT}; font-weight: 600; background: transparent;")
 
         self.btn_new_tab.setStyleSheet(f"""
             QPushButton {{
@@ -809,7 +816,7 @@ class GedsTerminalWindow(QWidget):
                 border-radius: 6px;
                 padding: 0 8px;
                 font-size: 10px;
-                font-family: {FONT_FAMILY};
+                font-family: {UI_FONT};
             }}
             QComboBox QAbstractItemView {{ background: #1C1E26; color: #FFF; selection-background-color: #0A84FF; }}
         """)
@@ -821,7 +828,7 @@ class GedsTerminalWindow(QWidget):
                 border-radius: 6px;
                 padding: 3px 12px;
                 margin: 3px 3px 3px 0;
-                font-family: {FONT_FAMILY};
+                font-family: {UI_FONT};
                 font-size: 10px;
                 font-weight: 600;
             }}
