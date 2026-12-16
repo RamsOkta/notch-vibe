@@ -656,14 +656,17 @@ class LivingDock(QWidget):
         running_changed = False
         for app in self.pinned_apps:
             match = app.get("match_exe", "").lower()
-            is_term_item = self._terminal_shell_for_item(app) is not None
+            term_shell = self._terminal_shell_for_item(app)
+            has_term_match = bool(
+                term_shell and any(w.active_shell_mode() == term_shell for w in self._terminal_windows)
+            )
             if match and match in found_windows:
                 if not app.get("is_running"):
                     running_changed = True
                 app["is_running"] = True
                 app["hwnd"] = found_windows[match]["hwnd"]
                 app["windows"] = found_windows[match]["windows"]
-            elif is_term_item and self._terminal_windows:
+            elif has_term_match:
                 if not app.get("is_running"):
                     running_changed = True
                 app["is_running"] = True
@@ -1210,13 +1213,15 @@ class LivingDock(QWidget):
 
     def open_macos_terminal(self, shell_mode: str = "powershell", start_dir: str = "", new_window: bool = True):
         self._prune_terminal_windows()
-        if not new_window and self._terminal_windows:
+        target_shell = "cmd" if shell_mode == "cmd" else "powershell"
+        matching = [w for w in self._terminal_windows if w.active_shell_mode() == target_shell]
+        if not new_window and matching:
             active_w = QApplication.activeWindow()
-            if active_w in self._terminal_windows and len(self._terminal_windows) > 1:
-                idx = (self._terminal_windows.index(active_w) + 1) % len(self._terminal_windows)
-                target_w = self._terminal_windows[idx]
+            if active_w in matching and len(matching) > 1:
+                idx = (matching.index(active_w) + 1) % len(matching)
+                target_w = matching[idx]
             else:
-                target_w = self._terminal_windows[0]
+                target_w = matching[0]
             if target_w.isMinimized():
                 target_w.showNormal()
             target_w.show()
@@ -1306,7 +1311,7 @@ class LivingDock(QWidget):
 
         sh_mode = self._terminal_shell_for_item(item)
         if sh_mode and self.nusa_config.get("use_macos_terminal", True):
-            self.open_macos_terminal(sh_mode, new_window=bool(force_new or not self._terminal_windows))
+            self.open_macos_terminal(sh_mode, new_window=bool(force_new))
             return
 
         target_path = item.get("path")
