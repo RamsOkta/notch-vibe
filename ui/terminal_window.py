@@ -31,13 +31,17 @@ from PyQt6.QtWidgets import (
     QSizeGrip, QStackedWidget
 )
 
-from core.config import IS_WINDOWS, BASE_DIR, FONT_FAMILY, UI_FONT
+from core.config import IS_WINDOWS, FONT_FAMILY, UI_FONT
 from core.conpty_vt import (
     ConPtyProcess, VT100Screen,
     FLAG_BOLD, FLAG_DIM, FLAG_ITALIC, FLAG_UNDERLINE, FLAG_REVERSE
 )
 from core.system_api import TERMINAL_THEMES
 from core.i18n import tr
+
+# TERMINAL_THEMES["palette"] memakai urutan Win32 ColorTable (Blue=1, Red=4),
+# sedangkan escape sequence ANSI SGR memakai urutan standar (Red=1, Blue=4).
+_ANSI_TO_WIN32_PAL = (0, 4, 2, 6, 1, 5, 3, 7, 8, 12, 10, 14, 9, 13, 11, 15)
 
 
 def _pick_mono_font(size: int) -> QFont:
@@ -220,12 +224,13 @@ class _TerminalTabWidget(QWidget):
             banner = f"Last login: {login_str} on ttys000 — Command Prompt (CMD)"
             return f'cmd.exe /Q /K "chcp 65001 >nul & doskey clear=cls >nul & prompt {prompt_fmt} & cls & echo {banner}"'
 
-        # PowerShell asli via ConPTY dengan -EncodedCommand (bebas masalah quote, git HEAD 0.2ms, prompt PS biru jelas)
+        # PowerShell asli via ConPTY: cetak warna via Write-Host -NoNewline dan return " " saja!
+        # Ini WAJIB di Windows PowerShell 5.1 agar PSReadLine 2.0 menghitung kolom kursor 100% akurat
+        # dan tidak menimpa teks prompt saat user mengetik (bebas glitch "PS UCcd MacBook...").
         ps_script = (
             "[Console]::InputEncoding = [System.Text.Encoding]::UTF8\n"
             "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
             "$OutputEncoding = [System.Text.Encoding]::UTF8\n"
-            "$script:_ge = [char]27\n"
             "function prompt {\n"
             "    $p = $ExecutionContext.SessionState.Path.CurrentLocation.Path\n"
             "    $leaf = Split-Path -Leaf $p; if (-not $leaf) { $leaf = $p }\n"
@@ -235,8 +240,8 @@ class _TerminalTabWidget(QWidget):
             "        $hd = Join-Path $d '.git\\HEAD'\n"
             "        if (Test-Path -LiteralPath $hd) {\n"
             "            $c = Get-Content -LiteralPath $hd -First 1 -ErrorAction SilentlyContinue\n"
-            "            if ($c -match '^ref:\\s*refs/heads/(.+)$') { $br = \" $script:_ge[38;5;177m($($matches[1]))$script:_ge[0m\" }\n"
-            "            elseif ($c) { $br = \" $script:_ge[38;5;177m($($c.Substring(0, [Math]::Min(7, $c.Length))))$script:_ge[0m\" }\n"
+            "            if ($c -match '^ref:\\s*refs/heads/(.+)$') { $br = $matches[1] }\n"
+            "            elseif ($c) { $br = $c.Substring(0, [Math]::Min(7, $c.Length)) }\n"
             "            break\n"
             "        }\n"
             "        $par = Split-Path -Parent $d\n"
@@ -244,10 +249,15 @@ class _TerminalTabWidget(QWidget):
             "        $d = $par\n"
             "    }\n"
             "    $Host.UI.RawUI.WindowTitle = $leaf\n"
-            "    return \"$script:_ge[1;38;5;39mPS$script:_ge[0m $script:_ge[90m$env:USERNAME@MacBook$script:_ge[0m $script:_ge[1;38;5;75m$leaf$script:_ge[0m$br $script:_ge[32m>$script:_ge[0m \"\n"
+            "    Write-Host -NoNewline -ForegroundColor Cyan 'PS '\n"
+            "    Write-Host -NoNewline -ForegroundColor DarkGray \"$env:USERNAME@MacBook \"\n"
+            "    Write-Host -NoNewline -ForegroundColor Blue $leaf\n"
+            "    if ($br) { Write-Host -NoNewline -ForegroundColor Magenta \" ($br)\" }\n"
+            "    Write-Host -NoNewline -ForegroundColor Green ' >'\n"
+            "    return ' '\n"
             "}\n"
             "Clear-Host\n"
-            f"Write-Host \"$script:_ge[90mLast login: {login_str} on ttys000 — Windows PowerShell$script:_ge[0m\"\n"
+            f"Write-Host -ForegroundColor DarkGray \"Last login: {login_str} on ttys000 — Windows PowerShell\"\n"
         )
         encoded = base64.b64encode(ps_script.encode("utf-16-le")).decode("ascii")
         return f"powershell.exe -NoLogo -NoExit -EncodedCommand {encoded}"
@@ -361,8 +371,8 @@ class _TerminalTabWidget(QWidget):
             if spec is None:
                 return default_col
             if isinstance(spec, int):
-                if 0 <= spec < len(pal):
-                    return QColor(pal[spec])
+                if 0 <= spec < 16 and len(pal) >= 16:
+                    return QColor(pal[_ANSI_TO_WIN32_PAL[spec]])
                 return default_col
             if isinstance(spec, tuple) and len(spec) == 3:
                 return QColor(spec[0], spec[1], spec[2])
@@ -372,8 +382,8 @@ class _TerminalTabWidget(QWidget):
         bg = _conv(bg_spec, base_bg) if bg_spec is not None else None
 
         if (flags & FLAG_BOLD) and isinstance(fg_spec, int) and 0 <= fg_spec < 8 and len(pal) >= 16:
-            # Classic VT bold brightens base 0..7 colors cleanly
-            fg = QColor(pal[fg_spec + 8])
+            # Classic VT bold brightens base 0..7 colors cleanly (mapped ANSI -> Win32 palette)
+            fg = QColor(pal[_ANSI_TO_WIN32_PAL[fg_spec + 8]])
 
         if flags & FLAG_DIM:
             fg = QColor(fg.red(), fg.green(), fg.blue(), 165)
@@ -1112,7 +1122,8 @@ class GedsTerminalWindow(QWidget):
 
     def add_tab(self, shell_mode: str = "powershell", start_dir: str = "") -> int:
         cur_w = self.stack.currentWidget()
-        inherited_dir = start_dir or (cur_w.cwd if isinstance(cur_w, _TerminalTabWidget) else BASE_DIR)
+        default_home = os.path.expanduser("~")
+        inherited_dir = start_dir or (cur_w.cwd if isinstance(cur_w, _TerminalTabWidget) else default_home)
         term = _TerminalTabWidget(shell_mode=shell_mode, theme_key=self.theme_key, start_dir=inherited_dir, parent=self)
         idx = self.stack.addWidget(term)
 

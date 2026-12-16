@@ -44,6 +44,7 @@ from core.system_api import (
     get_cached_ai_usage,
     score_search_match,
     launch_catalog_item,
+    detect_terminal_shell_from_path,
     TERMINAL_THEMES,
 )
 from core.i18n import tr
@@ -1990,7 +1991,13 @@ class NotchCommandPalette(QWidget):
                 cb.setText(code[5:])
             self.action_triggered.emit(f"notice:{tr('hud_copied')}:{code[5:24]}")
         elif code.startswith("open_path:"):
-            launch_catalog_item(code[10:], reveal=reveal)
+            raw_path = code[10:]
+            if not reveal:
+                sh_mode = detect_terminal_shell_from_path(raw_path, it.text())
+                if sh_mode:
+                    self.action_triggered.emit(f"act:mac_terminal:{sh_mode}")
+                    return
+            launch_catalog_item(raw_path, reveal=reveal)
         else:
             self.action_triggered.emit(code)
 

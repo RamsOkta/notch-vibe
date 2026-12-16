@@ -1757,6 +1757,10 @@ class LivingNotch(QWidget):
         elif code == "act:mac_terminal":
             self._collapse_notch(force=True)
             self.mac_terminal_requested.emit("powershell", "")
+        elif code.startswith("act:mac_terminal:"):
+            sh_mode = code.split(":", 2)[2].strip() or "powershell"
+            self._collapse_notch(force=True)
+            self.mac_terminal_requested.emit(sh_mode, "")
         elif code == "act:clean_lock":
             self._activate_clean_lock()
         elif code == "act:settings":

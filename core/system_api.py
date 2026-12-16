@@ -2025,6 +2025,28 @@ def _detect_console_font() -> str:
     return "Consolas"
 
 
+def detect_terminal_shell_from_path(path: str, name: str = "") -> str | None:
+    """Mendeteksi apakah path / shortcut / nama item merujuk ke CMD atau PowerShell."""
+    p_low = (path or "").strip().lower()
+    n_low = (name or "").strip().lower()
+    if p_low.startswith("run_cmd:"):
+        return None
+    base = os.path.basename(p_low)
+    # Cek CMD terlebih dahulu
+    if base in ("cmd.exe", "command prompt.lnk") or n_low in ("cmd", "command prompt", "cmd.exe"):
+        return "cmd"
+    if "command prompt" in base or p_low.endswith("\\cmd.exe"):
+        return "cmd"
+    # Cek PowerShell / Windows Terminal
+    if base in ("powershell.exe", "pwsh.exe", "wt.exe", "windows powershell.lnk", "powershell.lnk", "terminal.lnk"):
+        return "powershell"
+    if n_low in ("powershell", "windows powershell", "powershell 7", "terminal", "windows terminal"):
+        return "powershell"
+    if ("windows powershell" in base and "ise" not in base) or p_low.endswith("\\powershell.exe"):
+        return "powershell"
+    return None
+
+
 def apply_windows_console_theme(preset_key: str) -> tuple[bool, str]:
     """
     Mengubah tampilan visual PowerShell & CMD (HKCU\\Console + Windows Terminal jika ada)
@@ -2037,6 +2059,7 @@ def apply_windows_console_theme(preset_key: str) -> tuple[bool, str]:
 
     import winreg
     subkeys = [
+        r"Console",
         r"Console\%SystemRoot%_System32_WindowsPowerShell_v1.0_powershell.exe",
         r"Console\%SystemRoot%_System32_cmd.exe",
         r"Console\Windows PowerShell",

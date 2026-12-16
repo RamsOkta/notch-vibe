@@ -17,7 +17,7 @@ import webbrowser
 import ctypes
 
 from PyQt6.QtCore import (
-    Qt, QRectF, QPointF, QFileInfo, QSize
+    Qt, QRectF, QPointF, QFileInfo, QSize, pyqtSignal
 )
 from PyQt6.QtGui import (
     QColor, QPainter, QFont, QLinearGradient,
@@ -38,6 +38,7 @@ from core.system_api import (
     WindowManagerWin32,
     score_search_match,
     launch_catalog_item,
+    detect_terminal_shell_from_path,
 )
 from core.i18n import tr
 
@@ -57,6 +58,8 @@ class SpotlightResultItem(QListWidgetItem):
 
 class LivingSearch(QWidget):
     """Spotlight Search Overlay bergaya macOS Sequoia (Asinkron, Kalkulator Instan, Multi-Tema)."""
+
+    terminal_requested = pyqtSignal(str)
 
     def __init__(self, theme_key: str = "dark_glass", parent=None):
         super().__init__(parent)
@@ -602,6 +605,11 @@ class LivingSearch(QWidget):
             return
 
         if path:
+            if not reveal:
+                sh_mode = detect_terminal_shell_from_path(path, data.get("name", ""))
+                if sh_mode:
+                    self.terminal_requested.emit(sh_mode)
+                    return
             launch_catalog_item(path, reveal=reveal)
 
     def keyPressEvent(self, event: QKeyEvent):

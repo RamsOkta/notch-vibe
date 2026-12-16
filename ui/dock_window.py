@@ -194,6 +194,7 @@ class LivingDock(QWidget):
 
         # Popups macOS (Spotlight, Control Center, Downloads Stack)
         self.search_overlay = LivingSearch(theme_key=self.theme_key)
+        self.search_overlay.terminal_requested.connect(self._on_spotlight_terminal_requested)
         self.control_center = ControlCenterPopup(
             self.audio_ctrl, self.brightness_ctrl,
             media_worker=self.media_worker, theme_key=self.theme_key
@@ -1210,6 +1211,16 @@ class LivingDock(QWidget):
 
     def _prune_terminal_windows(self):
         self._terminal_windows = [w for w in self._terminal_windows if w is not None and w.isVisible()]
+
+    def _on_spotlight_terminal_requested(self, shell_mode: str):
+        if self.nusa_config.get("use_macos_terminal", True):
+            self.open_macos_terminal(shell_mode, start_dir="", new_window=True)
+        else:
+            exe = "cmd.exe" if shell_mode == "cmd" else "powershell.exe"
+            try:
+                subprocess.Popen([exe], cwd=os.path.expanduser("~"))
+            except Exception:
+                pass
 
     def open_macos_terminal(self, shell_mode: str = "powershell", start_dir: str = "", new_window: bool = True):
         self._prune_terminal_windows()
