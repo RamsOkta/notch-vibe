@@ -649,6 +649,7 @@ class GedsSettingsDialog(QDialog):
             self.cmb_monitor.addItem(tr("set_mon_item", num=idx + 1, w=g.width(), h=g.height(), hz=hz, tag=primary_tag), idx)
 
         self.sw_autostart = MacSwitch(is_autostart_enabled())
+        self.sw_use_mac_term = MacSwitch(True)
 
         term_wrap = QWidget()
         tw_lay = QHBoxLayout(term_wrap)
@@ -669,6 +670,7 @@ class GedsSettingsDialog(QDialog):
             self._row("set_lang_label", "set_lang_sub", self.cmb_language),
             self._row("set_theme", "set_theme_sub", self.cmb_theme),
             self._row("set_term_theme", "set_term_theme_sub", term_wrap),
+            self._row("set_use_mac_term", "set_use_mac_term_sub", self.sw_use_mac_term),
             self._row("set_perf", "set_perf_sub", self.cmb_perf),
             self._row("set_mon", "set_mon_sub", self.cmb_monitor),
             self._row("set_autostart", "set_autostart_sub", self.sw_autostart),
@@ -753,6 +755,7 @@ class GedsSettingsDialog(QDialog):
             self.cmb_monitor.setCurrentIndex(m_idx)
 
         self.sw_autostart.setChecked(is_autostart_enabled())
+        self.sw_use_mac_term.setChecked(bool(self.cfg.get("use_macos_terminal", True)))
         self._refresh_dialog_language(None)
 
     def _populate_app_list(self):
@@ -824,6 +827,7 @@ class GedsSettingsDialog(QDialog):
                 "theme": "dark_glass",
                 "language": "auto",
                 "terminal_theme": "macos_dark",
+                "use_macos_terminal": True,
                 "performance_mode": "auto",
                 "monitor_index": 0,
                 "dock": {
@@ -879,6 +883,7 @@ class GedsSettingsDialog(QDialog):
             "theme": self.cmb_theme.currentData() or "dark_glass",
             "language": self.cmb_language.currentData() or "auto",
             "terminal_theme": new_term,
+            "use_macos_terminal": self.sw_use_mac_term.isChecked(),
             "performance_mode": self.cmb_perf.currentData() or "auto",
             "monitor_index": int(self.cmb_monitor.currentData() or 0),
             "dock": {

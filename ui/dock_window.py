@@ -69,6 +69,7 @@ from core.system_api import (
 from ui.search_window import LivingSearch
 from ui.control_center import ControlCenterPopup
 from ui.stack_popup import DownloadsStackPopup
+from ui.terminal_window import GedsTerminalWindow
 from core.i18n import set_app_language, tr
 
 if IS_WINDOWS:
@@ -201,6 +202,7 @@ class LivingDock(QWidget):
         self.control_center.native_quick_settings_requested.connect(self._action_open_native_quick_settings)
 
         self.downloads_stack = DownloadsStackPopup(theme_key=self.theme_key)
+        self._terminal_windows: list[GedsTerminalWindow] = []
 
         # Timers adaptif (split fast vs slow agar hemat CPU!)
         self.anim_timer = QTimer(self)
@@ -270,6 +272,12 @@ class LivingDock(QWidget):
                     app.installNativeEventFilter(self.hotkey_filter)
 
         # Sembunyikan taskbar Windows jika dipilih + jaminan pulih otomatis saat exit/crash
+        for tw in list(self._terminal_windows):
+            try:
+                tw.apply_theme(cfg.get("terminal_theme", "macos_dark"))
+            except Exception:
+                pass
+
         self._apply_windows_taskbar_state()
         atexit.register(self._safe_restore_taskbar_atexit)
         app = QApplication.instance()
@@ -341,6 +349,12 @@ class LivingDock(QWidget):
             self.search_overlay.apply_theme(self.theme_key)
             self.control_center.apply_theme(self.theme_key)
             self.downloads_stack.apply_theme(self.theme_key)
+
+        for tw in list(self._terminal_windows):
+            try:
+                tw.apply_theme(cfg.get("terminal_theme", "macos_dark"))
+            except Exception:
+                pass
 
         self._apply_windows_taskbar_state()
         self._apply_performance_profile()
@@ -638,15 +652,23 @@ class LivingDock(QWidget):
                 break
 
         # Update Pinned Apps
+        self._prune_terminal_windows()
         running_changed = False
         for app in self.pinned_apps:
             match = app.get("match_exe", "").lower()
+            is_term_item = self._terminal_shell_for_item(app) is not None
             if match and match in found_windows:
                 if not app.get("is_running"):
                     running_changed = True
                 app["is_running"] = True
                 app["hwnd"] = found_windows[match]["hwnd"]
                 app["windows"] = found_windows[match]["windows"]
+            elif is_term_item and self._terminal_windows:
+                if not app.get("is_running"):
+                    running_changed = True
+                app["is_running"] = True
+                app["hwnd"] = 0
+                app["windows"] = []
             else:
                 if app.get("is_running"):
                     running_changed = True
@@ -1174,10 +1196,56 @@ class LivingDock(QWidget):
         else:
             self.win_manager.bring_app_windows_to_front(stable, restore_minimized=False)
 
+    @staticmethod
+    def _terminal_shell_for_item(item: dict) -> str | None:
+        m = (item.get("match_exe") or "").lower()
+        if m == "cmd.exe":
+            return "cmd"
+        if item.get("id") == "terminal" or m in ("powershell.exe", "windowsterminal.exe"):
+            return "powershell"
+        return None
+
+    def _prune_terminal_windows(self):
+        self._terminal_windows = [w for w in self._terminal_windows if w is not None and w.isVisible()]
+
+    def open_macos_terminal(self, shell_mode: str = "powershell", start_dir: str = "", new_window: bool = True):
+        self._prune_terminal_windows()
+        if not new_window and self._terminal_windows:
+            active_w = QApplication.activeWindow()
+            if active_w in self._terminal_windows and len(self._terminal_windows) > 1:
+                idx = (self._terminal_windows.index(active_w) + 1) % len(self._terminal_windows)
+                target_w = self._terminal_windows[idx]
+            else:
+                target_w = self._terminal_windows[0]
+            if target_w.isMinimized():
+                target_w.showNormal()
+            target_w.show()
+            target_w.raise_()
+            target_w.activateWindow()
+            return target_w
+
+        term_theme = self.nusa_config.get("terminal_theme", "macos_dark")
+        tw = GedsTerminalWindow(theme_key=term_theme, initial_shell=shell_mode, start_dir=start_dir)
+        scr = self._get_target_screen()
+        if scr:
+            g = scr.availableGeometry()
+            off = (len(self._terminal_windows) % 5) * 24
+            tw.move(g.x() + max(20, (g.width() - tw.width()) // 2 + off), g.y() + max(42, (g.height() - tw.height()) // 2 + off))
+        tw.show()
+        tw.raise_()
+        tw.activateWindow()
+        self._terminal_windows.append(tw)
+        self._scan_running_apps()
+        return tw
+
     def _launch_new_instance(self, item: dict):
         action = item.get("action")
         if action == "finder":
             subprocess.Popen(["explorer.exe"])
+            return
+        sh_mode = self._terminal_shell_for_item(item)
+        if sh_mode and self.nusa_config.get("use_macos_terminal", True):
+            self.open_macos_terminal(sh_mode, new_window=True)
             return
         path = item.get("path")
         if path:
@@ -1235,6 +1303,11 @@ class LivingDock(QWidget):
             if hwnd and IS_WINDOWS:
                 self.win_manager.focus_window(hwnd, toggle_minimize=True)
                 return
+
+        sh_mode = self._terminal_shell_for_item(item)
+        if sh_mode and self.nusa_config.get("use_macos_terminal", True):
+            self.open_macos_terminal(sh_mode, new_window=bool(force_new or not self._terminal_windows))
+            return
 
         target_path = item.get("path")
         if target_path:
@@ -1368,6 +1441,16 @@ class LivingDock(QWidget):
                 new_win.triggered.connect(lambda: self._launch_new_instance(target))
                 menu.addAction(new_win)
 
+                sh_mode = self._terminal_shell_for_item(target)
+                if sh_mode:
+                    mac_term_act = QAction(tr("dock_menu_mac_term"), self)
+                    mac_term_act.triggered.connect(lambda checked=False, m=sh_mode: self.open_macos_terminal(m, new_window=True))
+                    menu.addAction(mac_term_act)
+                    if target.get("path") and os.path.exists(target["path"]):
+                        cls_term_act = QAction(tr("dock_menu_classic_term"), self)
+                        cls_term_act.triggered.connect(lambda checked=False, p=target["path"]: subprocess.Popen([p]))
+                        menu.addAction(cls_term_act)
+
                 t_path = target.get("path")
                 if t_path and os.path.exists(t_path):
                     loc_act = QAction(tr("dock_menu_show_exp"), self)
@@ -1455,6 +1538,12 @@ class LivingDock(QWidget):
 
     def _toggle_quick_taskbar(self):
         self.hide_windows_taskbar = not self.hide_windows_taskbar
+        for tw in list(self._terminal_windows):
+            try:
+                tw.apply_theme(cfg.get("terminal_theme", "macos_dark"))
+            except Exception:
+                pass
+
         self._apply_windows_taskbar_state()
         self._save_current_config()
 

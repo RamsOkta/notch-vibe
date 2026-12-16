@@ -190,6 +190,7 @@ class LivingNotch(QWidget):
 
     settings_requested = pyqtSignal()
     spotlight_requested = pyqtSignal()
+    mac_terminal_requested = pyqtSignal(str, str)
     external_island_signal = pyqtSignal(str, str, float)
 
     def __init__(
@@ -1011,6 +1012,7 @@ class LivingNotch(QWidget):
         # --- Page 7: Embedded Notch Terminal ---
         self.terminal_page = NotchTerminalWidget(self)
         self.terminal_page.back_requested.connect(self._back_to_utility_submode)
+        self.terminal_page.popout_requested.connect(lambda cwd: self.mac_terminal_requested.emit("powershell", cwd))
         self.stack_container.addWidget(self.terminal_page)
 
         self.stack_container.hide()
@@ -1752,6 +1754,9 @@ class LivingNotch(QWidget):
         elif code == "act:terminal":
             self._expand_notch()
             self._open_terminal_submode()
+        elif code == "act:mac_terminal":
+            self._collapse_notch(force=True)
+            self.mac_terminal_requested.emit("powershell", "")
         elif code == "act:clean_lock":
             self._activate_clean_lock()
         elif code == "act:settings":

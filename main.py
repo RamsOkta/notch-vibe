@@ -154,6 +154,7 @@ def main():
 
     notch.settings_requested.connect(open_unified_settings)
     notch.spotlight_requested.connect(dock._action_open_spotlight)
+    notch.mac_terminal_requested.connect(lambda m, d: dock.open_macos_terminal(m, d, new_window=True))
     dock.settings_requested.connect(open_unified_settings)
     dock.command_palette_requested.connect(notch.open_command_palette)
 
