@@ -1,16 +1,19 @@
 """
 Geds N&D (Notch & Dock) — Authentic macOS Sequoia Terminal App (PowerShell & CMD)
 =================================================================================
-Menghadirkan tampilan & pengalaman Terminal.app / iTerm2 khas macOS asli di Windows
+Menghadirkan tampilan & pengalaman Terminal.app / iTerm2 khas macOS Sequoia asli di Windows
 dengan 100% fungsionalitas asli PowerShell & Command Prompt (CMD):
-- Window Kaca Buram Sudut Membulat + Traffic Lights macOS (🔴 Tutup, 🟡 Minimize, 🟢 Zoom).
-- Multi-Tab Native (+ PowerShell / + CMD) langsung di bilah judul bergaya macOS Sequoia.
-- Output Terminal Inline Sejati (bukan kotak input terpisah!):
-  * Prompt bergaya macOS zsh (`user@pc ~/folder (git) ❯ `) dengan badge cabang Git aktif.
-  * ANSI SGR Color Parser lengkap (16 warna, 256 warna, & RGB 24-bit) memakai palet tema macOS.
-  * Tab Autocomplete file/folder di direktori aktif, Riwayat Perintah (↑ / ↓), Ctrl+L Clear,
-    Ctrl+C (Salin jika ada teks terpilih, atau hentikan proses berjalan ^C), Ctrl+V Paste, & Zoom Font (Ctrl+/-).
-- Tidak memengaruhi $PROFILE, ExecutionPolicy, alias, atau perilaku perintah Windows Anda.
+- Window Titlebar autentik macOS:
+  * Traffic Lights (🔴 Tutup, 🟡 Minimize, 🟢 Zoom) di kiri atas.
+  * Judul tengah dinamis (`📁 folder — -zsh / cmd — WxH`) persis Terminal.app Apple.
+  * Bilah tab penuh di bawah header (hanya tampil saat >= 2 tab, lapang & tidak terpotong).
+- Latar belakang tajam & bersih (high-contrast macOS dark charcoal/OLED, tidak tembus buram).
+- Shell Inline Sejati (PowerShell & CMD):
+  * CMD memakai `@echo off` + sentinel `__GEDS_TERM_READY__` / `__GEDS_TERM_DONE__` sehingga
+    prompt bawaan Windows (`D:\\...>`) tidak pernah bocor ke dalam baris input!
+  * Prompt bergaya macOS (`Last login: ...` + `user@MacBook folder (branch) % `).
+  * ANSI SGR Color Parser lengkap (16 warna & RGB), Tab Autocomplete, ↑/↓ History,
+    Ctrl+L Clear, Ctrl+C Copy/Interrupt, Ctrl+V Paste, & Zoom Font (Ctrl+/-).
 """
 
 import os
@@ -18,33 +21,32 @@ import re
 import getpass
 import platform
 import subprocess
+from datetime import datetime
 
-from PyQt6.QtCore import Qt, QProcess, QPoint, QPointF, QRectF, QSize, QTimer, pyqtSignal
+from PyQt6.QtCore import Qt, QProcess, QPoint, QPointF, QRectF, QTimer, pyqtSignal
 from PyQt6.QtGui import (
-    QColor, QPainter, QPainterPath, QFont, QCursor, QPen, QBrush,
+    QColor, QPainter, QFont, QCursor, QPen,
     QKeyEvent, QTextCharFormat, QTextCursor, QFontMetrics
 )
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QTextEdit, QFrame, QTabWidget, QTabBar, QComboBox, QGraphicsDropShadowEffect, QMenu, QSizeGrip
+    QTextEdit, QFrame, QTabBar, QComboBox, QGraphicsDropShadowEffect, QMenu,
+    QSizeGrip, QStackedWidget
 )
 
 from core.config import IS_WINDOWS, BASE_DIR, FONT_FAMILY, UI_FONT
-from core.system_api import TERMINAL_THEMES, load_config, save_config
+from core.system_api import TERMINAL_THEMES
 from core.i18n import tr
 
 
 _ANSI_ESCAPE_RE = re.compile(r"\x1b(\[[0-9;?]*[A-Za-z]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
 _SGR_RE = re.compile(r"^\x1b\[([0-9;]*)m$")
+_READY_MARKER = "__GEDS_TERM_READY__"
 _DONE_MARKER = "__GEDS_TERM_DONE__"
 
 
-def _pick_macos_mono_font_family() -> str:
-    return "Cascadia Mono, JetBrains Mono, SF Mono, Consolas, Courier New, monospace"
-
-
 def _read_git_branch(cwd: str) -> str:
-    """Membaca cabang Git aktif secara super cepat (0 subprocess — membaca .git/HEAD langsung!)."""
+    """Membaca cabang Git aktif secara super cepat (0 subprocess — membaca .git/HEAD langsung)."""
     try:
         cur = os.path.abspath(cwd)
         for _ in range(5):
@@ -73,12 +75,10 @@ def _shorten_path_macos(cwd: str) -> str:
         if norm.lower().startswith(home.lower() + os.sep):
             rel = norm[len(home) + 1:].replace("\\", "/")
             parts = rel.split("/")
-            if len(parts) > 3:
-                return f"~/…/{'/'.join(parts[-2:])}"
-            return f"~/{rel}"
-        parts = norm.replace("\\", "/").split("/")
-        if len(parts) > 3:
-            return f"{parts[0]}/…/{'/'.join(parts[-2:])}"
+            return f"~/{'/'.join(parts[-2:])}" if len(parts) > 2 else f"~/{rel}"
+        parts = [p for p in norm.replace("\\", "/").split("/") if p]
+        if len(parts) > 2:
+            return f"{parts[0]}/…/{parts[-1]}"
         return norm.replace("\\", "/")
     except Exception:
         return cwd
@@ -91,7 +91,7 @@ class _TrafficLightButton(QPushButton):
         super().__init__(parent)
         self.kind = kind  # 'close', 'min', 'max'
         self._hovered = False
-        self.setFixedSize(13, 13)
+        self.setFixedSize(12, 12)
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.setStyleSheet("background: transparent; border: none;")
 
@@ -114,29 +114,29 @@ class _TrafficLightButton(QPushButton):
             "max": (QColor(39, 201, 63), QColor(26, 171, 41)),
         }
         fill, rim = colors.get(self.kind, (QColor(150, 150, 150), QColor(120, 120, 120)))
-        r = QRectF(0.5, 0.5, 12.0, 12.0)
-        p.setPen(QPen(rim, 0.8))
+        r = QRectF(0.5, 0.5, 11.0, 11.0)
+        p.setPen(QPen(rim, 0.75))
         p.setBrush(fill)
         p.drawEllipse(r)
 
         if self._hovered:
-            p.setPen(QPen(QColor(30, 15, 10, 200), 1.35, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            cx, cy = 6.5, 6.5
+            p.setPen(QPen(QColor(25, 12, 8, 210), 1.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            cx, cy = 6.0, 6.0
             if self.kind == "close":
-                p.drawLine(QPointF(cx - 2.4, cy - 2.4), QPointF(cx + 2.4, cy + 2.4))
-                p.drawLine(QPointF(cx + 2.4, cy - 2.4), QPointF(cx - 2.4, cy + 2.4))
+                p.drawLine(QPointF(cx - 2.3, cy - 2.3), QPointF(cx + 2.3, cy + 2.3))
+                p.drawLine(QPointF(cx + 2.3, cy - 2.3), QPointF(cx - 2.3, cy + 2.3))
             elif self.kind == "min":
-                p.drawLine(QPointF(cx - 2.8, cy), QPointF(cx + 2.8, cy))
+                p.drawLine(QPointF(cx - 2.7, cy), QPointF(cx + 2.7, cy))
             elif self.kind == "max":
-                p.drawLine(QPointF(cx - 2.6, cy), QPointF(cx + 2.6, cy))
-                p.drawLine(QPointF(cx, cy - 2.6), QPointF(cx, cy + 2.6))
+                p.drawLine(QPointF(cx - 2.4, cy), QPointF(cx + 2.4, cy))
+                p.drawLine(QPointF(cx, cy - 2.4), QPointF(cx, cy + 2.4))
 
 
 class _TerminalTabWidget(QTextEdit):
     """
-    Konsol Terminal interaktif inline bergaya macOS Terminal.app / iTerm2:
+    Konsol Terminal interaktif inline bergaya macOS Terminal.app:
     - Menjalankan PowerShell atau CMD asli via QProcess UTF-8 streaming.
-    - Input langsung di baris prompt (tanpa kotak input terpisah!).
+    - Bebas kebocoran prompt Windows (`C:\\...>`) karena CMD memakai `@echo off` + sentinel startup.
     - Mendukung ANSI warna penuh, riwayat perintah (↑/↓), Tab autocomplete, Ctrl+C interrupt/copy, Ctrl+L clear, & zoom.
     """
 
@@ -150,16 +150,17 @@ class _TerminalTabWidget(QTextEdit):
         self.cwd = start_dir if (start_dir and os.path.isdir(start_dir)) else os.path.expanduser("~")
         self.font_size = 11
         self._running_cmd = False
+        self._waiting_ready = True
         self._prompt_end_pos = 0
         self._cmd_history: list[str] = []
         self._hist_idx = -1
         self._pending_out_buf = ""
         self._user_name = getpass.getuser()
-        self._host_name = (platform.node() or "MacBook").split(".")[0]
+        self._host_name = "MacBook"
 
         self.setAcceptRichText(False)
         self.setUndoRedoEnabled(False)
-        self.setCursorWidth(7)
+        self.setCursorWidth(2)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._show_context_menu)
 
@@ -168,13 +169,17 @@ class _TerminalTabWidget(QTextEdit):
         self.proc.readyReadStandardOutput.connect(self._on_stdout)
         self.proc.finished.connect(self._on_proc_finished)
 
+        self._ready_fallback = QTimer(self)
+        self._ready_fallback.setSingleShot(True)
+        self._ready_fallback.setInterval(700)
+        self._ready_fallback.timeout.connect(self._ensure_initial_prompt)
+
         self.apply_theme(theme_key)
-        self._start_shell()
+        self._start_shell(initial=True)
 
     def apply_theme(self, theme_key: str):
         self.theme_key = theme_key
         preset = TERMINAL_THEMES.get(theme_key, TERMINAL_THEMES["macos_dark"])
-        bg = preset["bg"]
         fg = preset["fg"]
         acc = preset["accent"]
         self.setStyleSheet(f"""
@@ -184,10 +189,10 @@ class _TerminalTabWidget(QTextEdit):
                 border: none;
                 selection-background-color: {acc};
                 selection-color: #FFFFFF;
-                padding: 8px 12px;
+                padding: 10px 14px;
             }}
             QScrollBar:vertical {{ background: transparent; width: 6px; margin: 4px 2px; }}
-            QScrollBar::handle:vertical {{ background: rgba(255,255,255,0.22); border-radius: 3px; min-height: 24px; }}
+            QScrollBar::handle:vertical {{ background: rgba(255,255,255,0.20); border-radius: 3px; min-height: 24px; }}
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }}
             QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
         """)
@@ -200,38 +205,51 @@ class _TerminalTabWidget(QTextEdit):
         f.setStyleHint(QFont.StyleHint.Monospace)
         self.setFont(f)
 
-    def _start_shell(self):
+    def get_cols_rows(self) -> tuple[int, int]:
+        fm = QFontMetrics(self.font())
+        cw = max(6, fm.horizontalAdvance("M"))
+        ch = max(12, fm.lineSpacing())
+        cols = max(40, int((self.width() - 32) / cw))
+        rows = max(12, int((self.height() - 20) / ch))
+        return cols, rows
+
+    def _start_shell(self, initial: bool = False):
         if self.proc.state() != QProcess.ProcessState.NotRunning:
             self.proc.kill()
             self.proc.waitForFinished(400)
 
+        self._running_cmd = False
+        self._waiting_ready = True
+        self._pending_out_buf = ""
         self.proc.setWorkingDirectory(self.cwd)
+
+        if initial and self.document().isEmpty():
+            login_str = datetime.now().strftime("%a %b %d %H:%M:%S")
+            self._append_styled(f"Last login: {login_str} on ttys000\n", QColor(148, 163, 184))
+
         if not IS_WINDOWS:
-            self.proc.start("/bin/bash")
+            self.proc.start("/bin/bash", ["-i"])
+            self.proc.write(f"echo {_READY_MARKER}\n".encode("utf-8"))
         elif self.shell_mode == "cmd":
-            self.proc.start("cmd.exe", ["/Q", "/K", "chcp 65001>nul"])
+            # @echo off menjamin CMD tidak pernah mencetak ulang "D:\...>perintah"
+            self.proc.start("cmd.exe", ["/Q", "/D", "/K", f"@echo off & chcp 65001>nul & echo {_READY_MARKER}"])
         else:
-            # Tetap muat profil standar user, hanya aktifkan UTF-8 stdout agar karakter/warna presisi
             init_ps = (
                 "$OutputEncoding = [System.Text.Encoding]::UTF8; "
                 "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
-                "[Console]::InputEncoding = [System.Text.Encoding]::UTF8"
+                "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; "
+                f'Write-Output "{_READY_MARKER}"'
             )
             self.proc.start("powershell.exe", ["-NoLogo", "-NoExit", "-Command", "-"])
             self.proc.write((init_ps + "\n").encode("utf-8"))
 
-        self._running_cmd = False
-        if self.document().isEmpty():
-            self._write_banner_and_prompt()
-        else:
-            self._append_prompt()
+        self._ready_fallback.start()
 
-    def _write_banner_and_prompt(self):
-        preset = TERMINAL_THEMES.get(self.theme_key, TERMINAL_THEMES["macos_dark"])
-        acc = preset["accent"]
-        shell_lbl = "CMD" if self.shell_mode == "cmd" else "PowerShell"
-        self._append_styled(f"Last session • Geds macOS Terminal ({shell_lbl})\n", QColor(148, 163, 184))
-        self._append_prompt()
+    def _ensure_initial_prompt(self):
+        if self._waiting_ready:
+            self._waiting_ready = False
+            self._pending_out_buf = ""
+            self._append_prompt()
 
     def _append_styled(self, text: str, color: QColor | None = None, bold: bool = False):
         cur = self.textCursor()
@@ -252,7 +270,7 @@ class _TerminalTabWidget(QTextEdit):
     def _append_prompt(self):
         preset = TERMINAL_THEMES.get(self.theme_key, TERMINAL_THEMES["macos_dark"])
         acc = QColor(preset["accent"])
-        short_cwd = _shorten_path_macos(self.cwd)
+        folder_name = os.path.basename(os.path.normpath(self.cwd)) or self.cwd
         branch = _read_git_branch(self.cwd)
 
         if self.document().characterCount() > 1:
@@ -260,15 +278,13 @@ class _TerminalTabWidget(QTextEdit):
             if last_ch != "\n":
                 self._append_styled("\n")
 
-        if self.shell_mode == "cmd":
-            self._append_styled("cmd ", QColor(251, 191, 36), bold=True)
-        else:
-            self._append_styled(f"{self._user_name}@{self._host_name} ", QColor(52, 211, 153), bold=True)
-
-        self._append_styled(f"{short_cwd} ", acc, bold=True)
+        # Gaya ringkas autentik macOS Terminal (user@MacBook folder (main) %)
+        self._append_styled(f"{self._user_name}@{self._host_name} ", QColor(148, 163, 184))
+        self._append_styled(f"{folder_name} ", acc, bold=True)
         if branch:
-            self._append_styled(f"({branch}) ", QColor(192, 132, 252), bold=True)
-        self._append_styled("❯ ", QColor(244, 114, 182), bold=True)
+            self._append_styled(f"({branch}) ", QColor(192, 132, 252))
+        prompt_sym = "% " if self.shell_mode != "cmd" else "cmd % "
+        self._append_styled(prompt_sym, QColor(52, 211, 153), bold=True)
 
         cur = self.textCursor()
         cur.movePosition(QTextCursor.MoveOperation.End)
@@ -276,8 +292,8 @@ class _TerminalTabWidget(QTextEdit):
         self.setTextCursor(cur)
         self.ensureCursorVisible()
 
-        tab_title = f"{os.path.basename(self.cwd) or self.cwd} — {'CMD' if self.shell_mode == 'cmd' else 'zsh/PS'}"
-        self.title_changed.emit(tab_title)
+        shell_tag = "cmd" if self.shell_mode == "cmd" else "-zsh"
+        self.title_changed.emit(f"{folder_name} — {shell_tag}")
         self.cwd_changed.emit(self.cwd)
 
     def _current_command_text(self) -> str:
@@ -302,6 +318,18 @@ class _TerminalTabWidget(QTextEdit):
         if not raw:
             return
         self._pending_out_buf += raw
+
+        # Abaikan noise startup (seperti "Microsoft Windows..." atau prompt awal CMD) hingga sentinel READY
+        if self._waiting_ready:
+            if _READY_MARKER in self._pending_out_buf:
+                _, after = self._pending_out_buf.split(_READY_MARKER, 1)
+                self._waiting_ready = False
+                self._ready_fallback.stop()
+                # Bersihkan sisa newline dari marker
+                self._pending_out_buf = after.lstrip("\r\n")
+                self._append_prompt()
+            return
+
         if _DONE_MARKER in self._pending_out_buf:
             before, rest = self._pending_out_buf.split(_DONE_MARKER, 1)
             if "\n" in rest:
@@ -309,20 +337,19 @@ class _TerminalTabWidget(QTextEdit):
                 new_cwd = cwd_line.strip().strip("\r")
                 if new_cwd and os.path.isdir(new_cwd):
                     self.cwd = new_cwd
+                # Simpan sisa tail (biasanya kosong) di buffer; jangan pernah cetak di belakang prompt baru!
                 self._pending_out_buf = ""
                 if before:
                     self._render_ansi_output(before)
                 self._running_cmd = False
                 self._append_prompt()
                 if tail.strip():
-                    self._render_ansi_output(tail)
+                    self._pending_out_buf = tail
                 return
-            # Tunggu baris penuh dari marker
             return
 
         # Flush sebagian output streaming agar perintah panjang (ping/server/python) muncul real-time
         if "\n" in self._pending_out_buf or len(self._pending_out_buf) > 256:
-            # Sisakan baris terakhir kalau berpotensi potongan _DONE_MARKER
             idx = self._pending_out_buf.rfind("\n")
             if idx >= 0:
                 chunk = self._pending_out_buf[: idx + 1]
@@ -398,7 +425,7 @@ class _TerminalTabWidget(QTextEdit):
             self.clear_terminal()
             return
         if stripped in ("exit", "quit"):
-            self._append_styled("\n[Session ended]\n", QColor(248, 113, 113))
+            self._append_styled("\n[Process completed]\n", QColor(148, 163, 184))
             return
 
         if stripped:
@@ -411,8 +438,12 @@ class _TerminalTabWidget(QTextEdit):
             self._append_prompt()
             return
 
+        if self._waiting_ready:
+            self._waiting_ready = False
+            self._ready_fallback.stop()
+
         if self.proc.state() == QProcess.ProcessState.NotRunning:
-            self._start_shell()
+            self._start_shell(initial=False)
 
         self._running_cmd = True
         self._pending_out_buf = ""
@@ -420,7 +451,8 @@ class _TerminalTabWidget(QTextEdit):
         if not IS_WINDOWS:
             wrapped = f'{cmd}; echo "{_DONE_MARKER}$PWD"\n'
         elif self.shell_mode == "cmd":
-            wrapped = f"{cmd} & echo {_DONE_MARKER}%CD%\n"
+            # Pastikan echo off tetap aktif meski user memanggil batch script (.bat) yang mengubah echo!
+            wrapped = f"{cmd} & @echo off & echo {_DONE_MARKER}%CD%\n"
         else:
             wrapped = f'{cmd}; Write-Output ("{_DONE_MARKER}" + (Get-Location).Path)\n'
 
@@ -443,7 +475,7 @@ class _TerminalTabWidget(QTextEdit):
         self._pending_out_buf = ""
         self._running_cmd = False
         self._append_styled("^C\n", QColor(248, 113, 113), bold=True)
-        self._start_shell()
+        self._start_shell(initial=False)
 
     def clear_terminal(self):
         self.clear()
@@ -467,10 +499,7 @@ class _TerminalTabWidget(QTextEdit):
                 search_dir = cand_dir
                 prefix = base
         try:
-            matches = [
-                n for n in os.listdir(search_dir)
-                if n.lower().startswith(prefix.lower())
-            ]
+            matches = [n for n in os.listdir(search_dir) if n.lower().startswith(prefix.lower())]
             if matches:
                 chosen = matches[0]
                 if len(matches) == 1 and os.path.isdir(os.path.join(search_dir, chosen)):
@@ -491,7 +520,6 @@ class _TerminalTabWidget(QTextEdit):
         key = event.key()
         mods = event.modifiers()
 
-        # Zoom Font: Ctrl + = / -
         if (mods & Qt.KeyboardModifier.ControlModifier) and key in (Qt.Key.Key_Equal, Qt.Key.Key_Plus):
             self.font_size = min(20, self.font_size + 1)
             self.apply_theme(self.theme_key)
@@ -501,12 +529,10 @@ class _TerminalTabWidget(QTextEdit):
             self.apply_theme(self.theme_key)
             return
 
-        # Clear: Ctrl+L
         if (mods & Qt.KeyboardModifier.ControlModifier) and key == Qt.Key.Key_L:
             self.clear_terminal()
             return
 
-        # Ctrl+C: Copy jika ada seleksi, selain itu ^C interrupt proses berjalan
         if (mods & Qt.KeyboardModifier.ControlModifier) and key == Qt.Key.Key_C:
             if self.textCursor().hasSelection():
                 self.copy()
@@ -518,7 +544,6 @@ class _TerminalTabWidget(QTextEdit):
                     self._append_prompt()
             return
 
-        # Ctrl+V Paste teks polos ke prompt
         if (mods & Qt.KeyboardModifier.ControlModifier) and key == Qt.Key.Key_V:
             cb = QApplication.clipboard()
             if cb and cb.text():
@@ -529,14 +554,12 @@ class _TerminalTabWidget(QTextEdit):
                 self.insertPlainText(cb.text().replace("\r\n", " ").replace("\n", " "))
             return
 
-        # Pastikan kursor edit selalu di zona prompt aktif
         cur = self.textCursor()
         if cur.position() < self._prompt_end_pos and key not in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down):
             cur.movePosition(QTextCursor.MoveOperation.End)
             self.setTextCursor(cur)
 
         if self._running_cmd:
-            # Jika ada proses aktif berjalan, Enter kirim baris ke stdin proses tersebut!
             if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 txt = self._current_command_text()
                 self._append_styled("\n")
@@ -586,7 +609,7 @@ class _TerminalTabWidget(QTextEdit):
 
     def _show_context_menu(self, pos: QPoint):
         menu = QMenu(self)
-        menu.setStyleSheet(f"QMenu {{ background: #161822; color: #FFF; border: 1px solid rgba(255,255,255,0.16); border-radius: 8px; padding: 4px; font-family: {FONT_FAMILY}; font-size: 11px; }} QMenu::item {{ padding: 5px 14px; border-radius: 5px; }} QMenu::item:selected {{ background: #0A84FF; }}")
+        menu.setStyleSheet(f"QMenu {{ background: #1C1E26; color: #FFF; border: 1px solid rgba(255,255,255,0.16); border-radius: 8px; padding: 4px; font-family: {FONT_FAMILY}; font-size: 11px; }} QMenu::item {{ padding: 5px 14px; border-radius: 5px; }} QMenu::item:selected {{ background: #0A84FF; }}")
         act_copy = menu.addAction(tr("btn_copy"))
         act_copy.setEnabled(self.textCursor().hasSelection())
         act_copy.triggered.connect(self.copy)
@@ -607,7 +630,7 @@ class _TerminalTabWidget(QTextEdit):
 
 
 class GedsTerminalWindow(QWidget):
-    """Jendela macOS Sequoia Terminal.app penuh dengan kaca gelap/OLED, Traffic Lights, & Tab PowerShell/CMD."""
+    """Jendela macOS Sequoia Terminal.app autentik (Traffic Lights, judul terpusat, & tab strip lapang)."""
 
     def __init__(self, theme_key: str = "macos_dark", initial_shell: str = "powershell", start_dir: str = "", parent=None):
         super().__init__(parent)
@@ -615,12 +638,13 @@ class GedsTerminalWindow(QWidget):
         self._drag_pos: QPoint | None = None
         self._is_maximized = False
         self._normal_geom = None
+        self._active_title_base = "Iseng Aja — -zsh"
 
         self.setWindowTitle("Geds macOS Terminal")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.resize(840, 520)
-        self.setMinimumSize(520, 320)
+        self.resize(860, 540)
+        self.setMinimumSize(540, 340)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 12, 12, 12)
@@ -628,25 +652,27 @@ class GedsTerminalWindow(QWidget):
         self.card = QFrame(self)
         self.card.setObjectName("macTermCard")
         shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(34)
-        shadow.setColor(QColor(0, 0, 0, 175))
-        shadow.setOffset(0, 10)
+        shadow.setBlurRadius(36)
+        shadow.setColor(QColor(0, 0, 0, 185))
+        shadow.setOffset(0, 12)
         self.card.setGraphicsEffect(shadow)
 
         card_lay = QVBoxLayout(self.card)
         card_lay.setContentsMargins(0, 0, 0, 0)
         card_lay.setSpacing(0)
 
-        # --- TITLEBAR KHAS MACOS TERMINAL ---
+        # --- BARIS 1: TITLEBAR AUTENTIK MACOS TERMINAL (Traffic Lights Kiri | Judul Tengah | Aksi Kanan) ---
         self.titlebar = QWidget()
-        self.titlebar.setFixedHeight(38)
+        self.titlebar.setFixedHeight(36)
         tb_lay = QHBoxLayout(self.titlebar)
         tb_lay.setContentsMargins(14, 0, 12, 0)
         tb_lay.setSpacing(8)
 
-        # Traffic Lights
-        tl_box = QHBoxLayout()
-        tl_box.setSpacing(7)
+        left_box = QWidget()
+        left_box.setFixedWidth(120)
+        lb_lay = QHBoxLayout(left_box)
+        lb_lay.setContentsMargins(0, 0, 0, 0)
+        lb_lay.setSpacing(8)
         b_close = _TrafficLightButton("close", self)
         b_close.clicked.connect(self.close)
         b_min = _TrafficLightButton("min", self)
@@ -654,28 +680,34 @@ class GedsTerminalWindow(QWidget):
         b_max = _TrafficLightButton("max", self)
         b_max.clicked.connect(self._toggle_maximize)
         for b in (b_close, b_min, b_max):
-            tl_box.addWidget(b)
-        tb_lay.addLayout(tl_box)
-        tb_lay.addSpacing(8)
+            lb_lay.addWidget(b)
+        lb_lay.addStretch()
+        tb_lay.addWidget(left_box)
 
-        # Segmented Tab Bar
-        self.tabs = QTabBar()
-        self.tabs.setTabsClosable(False)
-        self.tabs.setExpanding(False)
-        self.tabs.setDrawBase(False)
-        self.tabs.currentChanged.connect(self._on_tab_changed)
-        tb_lay.addWidget(self.tabs, stretch=1)
+        # Judul Tengah khas Apple Terminal.app: "📁 folder — -zsh — 100×32"
+        self.title_lbl = QLabel("Terminal — -zsh — 100×30")
+        self.title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.title_lbl.setFont(QFont(UI_FONT, 10, QFont.Weight.DemiBold))
+        tb_lay.addWidget(self.title_lbl, stretch=1)
 
-        # Quick Tab & Theme Actions
-        self.btn_add_ps = QPushButton("+ PS")
-        self.btn_add_ps.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.btn_add_ps.setFixedHeight(22)
-        self.btn_add_ps.clicked.connect(lambda: self.add_tab("powershell"))
+        right_box = QWidget()
+        right_box.setMinimumWidth(120)
+        rb_lay = QHBoxLayout(right_box)
+        rb_lay.setContentsMargins(0, 0, 0, 0)
+        rb_lay.setSpacing(6)
+        rb_lay.addStretch()
 
-        self.btn_add_cmd = QPushButton("+ CMD")
-        self.btn_add_cmd.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.btn_add_cmd.setFixedHeight(22)
-        self.btn_add_cmd.clicked.connect(lambda: self.add_tab("cmd"))
+        self.btn_new_tab = QPushButton("+")
+        self.btn_new_tab.setFixedSize(22, 22)
+        self.btn_new_tab.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.btn_new_tab.setToolTip("New Tab (PowerShell / CMD)")
+        new_menu = QMenu(self.btn_new_tab)
+        new_menu.setStyleSheet(f"QMenu {{ background: #1C1E26; color: #FFF; border: 1px solid rgba(255,255,255,0.16); border-radius: 8px; padding: 4px; font-family: {FONT_FAMILY}; font-size: 11px; }} QMenu::item {{ padding: 5px 14px; border-radius: 5px; }} QMenu::item:selected {{ background: #0A84FF; }}")
+        act_ps = new_menu.addAction("New PowerShell Tab (-zsh style)")
+        act_ps.triggered.connect(lambda: self.add_tab("powershell"))
+        act_cmd = new_menu.addAction("New Command Prompt Tab (CMD)")
+        act_cmd.triggered.connect(lambda: self.add_tab("cmd"))
+        self.btn_new_tab.setMenu(new_menu)
 
         self.cmb_theme = QComboBox()
         self.cmb_theme.setFixedHeight(22)
@@ -687,21 +719,34 @@ class GedsTerminalWindow(QWidget):
             self.cmb_theme.setCurrentIndex(idx)
         self.cmb_theme.currentIndexChanged.connect(self._on_theme_picked)
 
-        for w in (self.btn_add_ps, self.btn_add_cmd, self.cmb_theme):
-            tb_lay.addWidget(w)
+        rb_lay.addWidget(self.btn_new_tab)
+        rb_lay.addWidget(self.cmb_theme)
+        tb_lay.addWidget(right_box)
 
         card_lay.addWidget(self.titlebar)
+
+        # --- BARIS 2: MACOS TAB STRIP PENUH (Tampil lapang saat >= 2 tab terbuka) ---
+        self.tab_strip = QWidget()
+        self.tab_strip.setFixedHeight(28)
+        ts_lay = QHBoxLayout(self.tab_strip)
+        ts_lay.setContentsMargins(10, 0, 10, 0)
+        ts_lay.setSpacing(4)
+
+        self.tabs = QTabBar()
+        self.tabs.setExpanding(True)
+        self.tabs.setDrawBase(False)
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        ts_lay.addWidget(self.tabs, stretch=1)
+        self.tab_strip.hide()
+        card_lay.addWidget(self.tab_strip)
 
         self.sep = QFrame()
         self.sep.setFixedHeight(1)
         card_lay.addWidget(self.sep)
 
-        # Body Stacked Views
-        from PyQt6.QtWidgets import QStackedWidget
         self.stack = QStackedWidget()
         card_lay.addWidget(self.stack, stretch=1)
 
-        # Sudut kanan bawah: QSizeGrip halus agar ukuran jendela bebas diubah
         grip_row = QHBoxLayout()
         grip_row.setContentsMargins(0, 0, 4, 4)
         grip_row.addStretch()
@@ -721,70 +766,72 @@ class GedsTerminalWindow(QWidget):
             theme_key = "macos_dark"
         self.theme_key = theme_key
         preset = TERMINAL_THEMES[theme_key]
-        bg_hex = preset["bg"]
-        alpha = int(preset.get("alpha", 238))
-        c = QColor(bg_hex)
+        c = QColor(preset["bg"])
+        alpha = int(preset.get("alpha", 248))
         rgba_bg = f"rgba({c.red()}, {c.green()}, {c.blue()}, {alpha})"
-        tb_bg = f"rgba({min(255, c.red() + 14)}, {min(255, c.green() + 14)}, {min(255, c.blue() + 16)}, {min(255, alpha + 8)})"
+        tb_bg = f"rgba({min(255, c.red() + 24)}, {min(255, c.green() + 24)}, {min(255, c.blue() + 28)}, {min(255, alpha)})"
+        strip_bg = f"rgba({min(255, c.red() + 14)}, {min(255, c.green() + 14)}, {min(255, c.blue() + 16)}, {min(255, alpha)})"
 
         self.card.setStyleSheet(f"""
             QFrame#macTermCard {{
                 background-color: {rgba_bg};
-                border: 1px solid rgba(255, 255, 255, 0.16);
-                border-radius: 14px;
+                border: 1px solid rgba(255, 255, 255, 0.14);
+                border-radius: 12px;
             }}
         """)
         self.titlebar.setStyleSheet(f"""
             background-color: {tb_bg};
-            border-top-left-radius: 14px;
-            border-top-right-radius: 14px;
+            border-top-left-radius: 12px;
+            border-top-right-radius: 12px;
         """)
-        self.sep.setStyleSheet("background-color: rgba(255, 255, 255, 0.09); border: none;")
+        self.tab_strip.setStyleSheet(f"background-color: {strip_bg}; border-top: 1px solid rgba(255,255,255,0.06);")
+        self.sep.setStyleSheet("background-color: rgba(255, 255, 255, 0.08); border: none;")
+        self.title_lbl.setStyleSheet(f"color: rgba(255, 255, 255, 0.86); font-family: {FONT_FAMILY}; background: transparent;")
 
-        btn_ss = f"""
+        self.btn_new_tab.setStyleSheet(f"""
             QPushButton {{
-                background: rgba(255,255,255,0.08);
-                color: rgba(255,255,255,0.88);
-                border: 1px solid rgba(255,255,255,0.12);
+                background: rgba(255,255,255,0.07);
+                color: rgba(255,255,255,0.85);
+                border: 1px solid rgba(255,255,255,0.10);
                 border-radius: 6px;
-                padding: 0 8px;
-                font-size: 10px;
+                font-size: 13px;
                 font-weight: 600;
-                font-family: {FONT_FAMILY};
+                padding: 0;
             }}
-            QPushButton:hover {{ background: rgba(10,132,255,0.75); color: #FFF; }}
-        """
-        self.btn_add_ps.setStyleSheet(btn_ss)
-        self.btn_add_cmd.setStyleSheet(btn_ss)
+            QPushButton:hover {{ background: rgba(255,255,255,0.16); color: #FFF; }}
+            QPushButton::menu-indicator {{ width: 0px; image: none; }}
+        """)
         self.cmb_theme.setStyleSheet(f"""
             QComboBox {{
-                background: rgba(255,255,255,0.08);
-                color: rgba(255,255,255,0.88);
-                border: 1px solid rgba(255,255,255,0.12);
+                background: rgba(255,255,255,0.07);
+                color: rgba(255,255,255,0.84);
+                border: 1px solid rgba(255,255,255,0.10);
                 border-radius: 6px;
                 padding: 0 8px;
                 font-size: 10px;
                 font-family: {FONT_FAMILY};
             }}
-            QComboBox QAbstractItemView {{ background: #161822; color: #FFF; selection-background-color: #0A84FF; }}
+            QComboBox QAbstractItemView {{ background: #1C1E26; color: #FFF; selection-background-color: #0A84FF; }}
         """)
         self.tabs.setStyleSheet(f"""
             QTabBar::tab {{
-                background: transparent;
+                background: rgba(255,255,255,0.03);
                 color: rgba(255,255,255,0.58);
-                border-radius: 7px;
-                padding: 3px 10px;
-                margin-right: 4px;
+                border: 1px solid transparent;
+                border-radius: 6px;
+                padding: 3px 12px;
+                margin: 3px 3px 3px 0;
                 font-family: {FONT_FAMILY};
                 font-size: 10px;
                 font-weight: 600;
             }}
             QTabBar::tab:selected {{
-                background: rgba(255,255,255,0.13);
+                background: rgba(255,255,255,0.12);
+                border: 1px solid rgba(255,255,255,0.10);
                 color: #FFFFFF;
             }}
             QTabBar::tab:hover:!selected {{
-                background: rgba(255,255,255,0.06);
+                background: rgba(255,255,255,0.07);
             }}
         """)
         for i in range(self.stack.count()):
@@ -797,22 +844,34 @@ class GedsTerminalWindow(QWidget):
         if tk:
             self.apply_theme(tk)
 
+    def _sync_titlebar_dimensions(self):
+        cur = self.stack.currentWidget()
+        if isinstance(cur, _TerminalTabWidget):
+            cols, rows = cur.get_cols_rows()
+            self.title_lbl.setText(f"{self._active_title_base} — {cols}×{rows}")
+
     def add_tab(self, shell_mode: str = "powershell", start_dir: str = ""):
         cur_w = self.stack.currentWidget()
         inherited_dir = start_dir or (cur_w.cwd if isinstance(cur_w, _TerminalTabWidget) else BASE_DIR)
         term = _TerminalTabWidget(shell_mode=shell_mode, theme_key=self.theme_key, start_dir=inherited_dir, parent=self)
         idx = self.stack.addWidget(term)
-        lbl = f"{'CMD' if shell_mode == 'cmd' else 'PowerShell'}"
+        folder = os.path.basename(os.path.normpath(inherited_dir)) or inherited_dir
+        lbl = f"{folder} — {'cmd' if shell_mode == 'cmd' else '-zsh'}"
         t_idx = self.tabs.addTab(lbl)
+
         btn_x = QPushButton("✕")
         btn_x.setFixedSize(14, 14)
         btn_x.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        btn_x.setStyleSheet("QPushButton { background: transparent; color: rgba(255,255,255,0.55); border: none; border-radius: 7px; font-size: 9px; padding: 0; } QPushButton:hover { background: rgba(255,255,255,0.20); color: #FFF; }")
+        btn_x.setStyleSheet("QPushButton { background: transparent; color: rgba(255,255,255,0.52); border: none; border-radius: 7px; font-size: 9px; padding: 0; } QPushButton:hover { background: rgba(255,255,255,0.22); color: #FFF; }")
         btn_x.clicked.connect(lambda checked=False, w=term: self._close_tab_widget(w))
-        self.tabs.setTabButton(t_idx, QTabBar.ButtonPosition.RightSide, btn_x)
+        self.tabs.setTabButton(t_idx, QTabBar.ButtonPosition.LeftSide, btn_x)
+
         term.title_changed.connect(lambda t, w=term: self._update_tab_title(w, t))
         self.tabs.setCurrentIndex(t_idx)
         self.stack.setCurrentIndex(idx)
+        self.tab_strip.setVisible(self.tabs.count() >= 2)
+        self._active_title_base = lbl
+        self._sync_titlebar_dimensions()
         term.setFocus()
 
     def _close_tab_widget(self, widget: QWidget):
@@ -824,12 +883,17 @@ class GedsTerminalWindow(QWidget):
         idx = self.stack.indexOf(widget)
         if 0 <= idx < self.tabs.count():
             self.tabs.setTabText(idx, title)
+            if idx == self.stack.currentIndex():
+                self._active_title_base = title
+                self._sync_titlebar_dimensions()
 
     def _on_tab_changed(self, idx: int):
         if 0 <= idx < self.stack.count():
             self.stack.setCurrentIndex(idx)
             w = self.stack.widget(idx)
             if w:
+                self._active_title_base = self.tabs.tabText(idx)
+                self._sync_titlebar_dimensions()
                 w.setFocus()
 
     def _close_tab(self, idx: int):
@@ -843,6 +907,7 @@ class GedsTerminalWindow(QWidget):
             if isinstance(w, _TerminalTabWidget):
                 w.cleanup()
             w.deleteLater()
+        self.tab_strip.setVisible(self.tabs.count() >= 2)
 
     def _toggle_maximize(self):
         if self._is_maximized:
@@ -855,9 +920,14 @@ class GedsTerminalWindow(QWidget):
             if scr:
                 self.setGeometry(scr.availableGeometry())
             self._is_maximized = True
+        QTimer.singleShot(20, self._sync_titlebar_dimensions)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._sync_titlebar_dimensions()
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and event.position().y() <= 48:
+        if event.button() == Qt.MouseButton.LeftButton and event.position().y() <= 46:
             self._drag_pos = event.globalPosition().toPoint() - self.pos()
             event.accept()
             return
@@ -875,7 +945,7 @@ class GedsTerminalWindow(QWidget):
         super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event):
-        if event.position().y() <= 48:
+        if event.position().y() <= 46:
             self._toggle_maximize()
             return
         super().mouseDoubleClickEvent(event)
