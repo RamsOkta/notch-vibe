@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import getpass
+import math
 import os
 import re
 from datetime import datetime
@@ -22,7 +23,7 @@ from typing import Optional
 
 from PyQt6.QtCore import Qt, QEvent, QPoint, QPointF, QRect, QRectF, QTimer, pyqtSignal
 from PyQt6.QtGui import (
-    QColor, QPainter, QFont, QFontMetrics, QCursor, QPen,
+    QColor, QPainter, QFont, QFontMetricsF, QCursor, QPen,
     QKeyEvent, QMouseEvent, QWheelEvent, QPainterPath
 )
 from PyQt6.QtWidgets import (
@@ -52,6 +53,8 @@ def _pick_mono_font(size: int) -> QFont:
             f = ft
             break
     f.setStyleHint(QFont.StyleHint.Monospace)
+    f.setFixedPitch(True)
+    f.setKerning(False)
     return f
 
 
@@ -152,9 +155,10 @@ class _TerminalTabWidget(QWidget):
         self._update_metrics()
 
         self._pad_x = 14
-        self._pad_y = 10
-        self._sb_width = 8
+        self._pad_y = 12
+        self._right_gutter = 20  # Ruang pasti agar teks tidak pernah menyentuh scrollbar/tepi kanan
         self._scroll_offset = 0  # Lines scrolled up from live bottom
+        self._cursor_blink_on = True
 
         # Selection state in (global_row, col)
         self._selecting = False
@@ -190,21 +194,49 @@ class _TerminalTabWidget(QWidget):
         self._resize_timer.setInterval(25)
         self._resize_timer.timeout.connect(self._commit_resize)
 
+        self._blink_timer = QTimer(self)
+        self._blink_timer.setInterval(540)
+        self._blink_timer.timeout.connect(self._on_cursor_blink)
+
         self._pending_osc_title: Optional[str] = None
         self.apply_theme(theme_key)
         self._start_shell()
 
+    def _on_cursor_blink(self):
+        if self.hasFocus():
+            self._cursor_blink_on = not self._cursor_blink_on
+            self.update()
+        else:
+            self._blink_timer.stop()
+
+    def focusInEvent(self, event):
+        self._cursor_blink_on = True
+        self._blink_timer.start()
+        self.update()
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self._blink_timer.stop()
+        self._cursor_blink_on = True
+        self.update()
+        super().focusOutEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._commit_resize()
+
     def _update_metrics(self):
-        fm = QFontMetrics(self._font)
-        self._cell_w = max(6.0, float(fm.horizontalAdvance("M")))
-        self._cell_h = max(12.0, float(fm.lineSpacing()))
-        self._ascent = float(fm.ascent())
+        fmf = QFontMetricsF(self._font)
+        # Gunakan advance pecahan persis (QFontMetricsF) agar tidak ada drift +35..65px di HiDPI 150%!
+        self._cell_w = max(5.0, float(fmf.horizontalAdvance("M")))
+        self._cell_h = max(12.0, float(math.ceil(fmf.lineSpacing())))
+        self._ascent = float(fmf.ascent()) + max(0.0, (self._cell_h - float(fmf.height())) * 0.5)
 
     def get_cols_rows(self) -> tuple[int, int]:
-        avail_w = max(120.0, float(self.width()) - self._pad_x * 2 - self._sb_width - 4)
+        avail_w = max(120.0, float(self.width()) - self._pad_x - self._right_gutter)
         avail_h = max(80.0, float(self.height()) - self._pad_y * 2)
-        cols = max(30, int(avail_w // self._cell_w))
-        rows = max(8, int(avail_h // self._cell_h))
+        cols = max(20, int(math.floor(avail_w / self._cell_w)))
+        rows = max(6, int(math.floor(avail_h / self._cell_h)))
         return cols, rows
 
     def apply_theme(self, theme_key: str):
@@ -219,10 +251,10 @@ class _TerminalTabWidget(QWidget):
     def _build_shell_command(self) -> str:
         login_str = datetime.now().strftime("%a %b %d %H:%M:%S")
         if self.shell_mode == "cmd":
-            # CMD asli via ConPTY: UTF-8, alias clear->cls, prompt kontras CMD merah-amber, bersih dari header Windows berlebih
+            # CMD asli via ConPTY: UTF-8, alias clear->cls, prompt kontras CMD oranye (tepat 1 spasi sesudah '>')
             prompt_fmt = "$E[1;38;5;214mCMD$E[0m $E[90m%USERNAME%@MacBook$E[0m $E[38;5;117m$P$E[0m $E[32m$G$E[0m "
             banner = f"Last login: {login_str} on ttys000 — Command Prompt (CMD)"
-            return f'cmd.exe /Q /K "chcp 65001 >nul & doskey clear=cls >nul & prompt {prompt_fmt} & cls & echo {banner}"'
+            return f'cmd.exe /Q /K "chcp 65001 >nul & doskey clear=cls >nul & prompt {prompt_fmt}& cls & echo {banner}"'
 
         # PowerShell asli via ConPTY: cetak warna via Write-Host -NoNewline dan return " " saja!
         # Ini WAJIB di Windows PowerShell 5.1 agar PSReadLine 2.0 menghitung kolom kursor 100% akurat
@@ -321,6 +353,7 @@ class _TerminalTabWidget(QWidget):
     def cleanup(self):
         self._paint_timer.stop()
         self._resize_timer.stop()
+        self._blink_timer.stop()
         self.pty.close()
 
     # ------------------------------------------------------------------
@@ -328,6 +361,9 @@ class _TerminalTabWidget(QWidget):
     # ------------------------------------------------------------------
     def write_bytes(self, data: bytes):
         self._scroll_offset = 0
+        self._cursor_blink_on = True
+        if self.hasFocus():
+            self._blink_timer.start()
         self.pty.write(data)
 
     def send_command(self, cmd: str):
@@ -743,6 +779,10 @@ class _TerminalTabWidget(QWidget):
         top_global = max(0, total - rows - self._scroll_offset)
         sel = self._ordered_selection()
 
+        # Clip area teks secara ketat di dalam grid (cols × rows) agar tidak pernah menyentuh scrollbar/tepi
+        p.save()
+        p.setClipRect(QRectF(px - 1.0, py - 1.0, cols * cw + 2.0, rows * ch + 2.0), Qt.ClipOperation.IntersectClip)
+
         # Precompute font variants once per frame
         font_normal = self._font
         font_bold = QFont(self._font)
@@ -766,6 +806,7 @@ class _TerminalTabWidget(QWidget):
             while c_idx < limit_c:
                 cell = row_cells[c_idx]
                 cell_ch, c_fg, c_bg, c_flags = cell[0], cell[1], cell[2], cell[3]
+                is_wide_or_fallback = (len(cell_ch) > 1 or ord(cell_ch) > 0x25FF)
                 is_sel = False
                 if sel:
                     (sr0, sc0), (sr1, sc1) = sel
@@ -780,25 +821,29 @@ class _TerminalTabWidget(QWidget):
 
                 run_chars = [cell_ch]
                 run_len = 1
-                while c_idx + run_len < limit_c:
-                    nc = row_cells[c_idx + run_len]
-                    n_sel = False
-                    if sel:
-                        (sr0, sc0), (sr1, sc1) = sel
-                        cc = c_idx + run_len
-                        if sr0 < gr < sr1:
-                            n_sel = True
-                        elif sr0 == sr1 == gr:
-                            n_sel = sc0 <= cc <= sc1
-                        elif gr == sr0:
-                            n_sel = cc >= sc0
-                        elif gr == sr1:
-                            n_sel = cc <= sc1
-                    if nc[1] == c_fg and nc[2] == c_bg and nc[3] == c_flags and n_sel == is_sel:
-                        run_chars.append(nc[0])
-                        run_len += 1
-                    else:
-                        break
+                if not is_wide_or_fallback:
+                    while c_idx + run_len < limit_c:
+                        nc = row_cells[c_idx + run_len]
+                        n_ch = nc[0]
+                        if len(n_ch) > 1 or ord(n_ch) > 0x25FF:
+                            break
+                        n_sel = False
+                        if sel:
+                            (sr0, sc0), (sr1, sc1) = sel
+                            cc = c_idx + run_len
+                            if sr0 < gr < sr1:
+                                n_sel = True
+                            elif sr0 == sr1 == gr:
+                                n_sel = sc0 <= cc <= sc1
+                            elif gr == sr0:
+                                n_sel = cc >= sc0
+                            elif gr == sr1:
+                                n_sel = cc <= sc1
+                        if nc[1] == c_fg and nc[2] == c_bg and nc[3] == c_flags and n_sel == is_sel:
+                            run_chars.append(n_ch)
+                            run_len += 1
+                        else:
+                            break
 
                 fg_q, bg_q = self._resolve_colors(c_fg, c_bg, c_flags, preset)
                 x0 = px + c_idx * cw
@@ -823,27 +868,32 @@ class _TerminalTabWidget(QWidget):
 
                 c_idx += run_len
 
-        # Gambar kursor tajam ala macOS Terminal (2px bar saat aktif, outline saat unfocused)
+        # Gambar kursor tajam ala macOS Terminal (2px bar berkedip lembut saat fokus, outline saat unfocused)
         if self._scroll_offset == 0 and self.screen.cursor_visible:
-            cx = px + self.screen.col * cw
-            cy = py + self.screen.row * ch
+            cur_col = max(0, min(cols - 1, self.screen.col))
+            cur_row = max(0, min(rows - 1, self.screen.row))
+            cx = px + cur_col * cw
+            cy = py + cur_row * ch
             if self.hasFocus():
-                p.fillRect(QRectF(cx, cy + 1.0, 2.0, ch - 2.0), acc_col)
+                if self._cursor_blink_on:
+                    p.fillRect(QRectF(cx, cy + 1.0, 2.0, ch - 2.0), acc_col)
             else:
                 p.setPen(QPen(QColor(acc_col.red(), acc_col.green(), acc_col.blue(), 170), 1.0))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawRect(QRectF(cx, cy + 1.0, max(5.0, cw - 1.0), ch - 2.0))
 
-        # Scrollbar ultra-tipis bila terdapat scrollback history
+        p.restore()
+
+        # Scrollbar ultra-tipis di gutter kanan khusus (terpisah bersih dari area teks)
         sb_len = len(self.screen.scrollback)
         if sb_len > 0 and not self.screen.alt_active:
-            track_h = max(20.0, float(self.height()) - 16.0)
+            track_h = max(20.0, float(self.height()) - 20.0)
             thumb_h = max(24.0, track_h * (rows / float(total)))
             frac = 1.0 - (self._scroll_offset / float(sb_len))
-            thumb_y = 8.0 + frac * (track_h - thumb_h)
+            thumb_y = 10.0 + frac * (track_h - thumb_h)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(255, 255, 255, 65))
-            p.drawRoundedRect(QRectF(self.width() - 8.0, thumb_y, 4.0, thumb_h), 2.0, 2.0)
+            p.setBrush(QColor(255, 255, 255, 70))
+            p.drawRoundedRect(QRectF(self.width() - 9.0, thumb_y, 4.0, thumb_h), 2.0, 2.0)
 
 
 class GedsTerminalWindow(QWidget):
@@ -987,14 +1037,11 @@ class GedsTerminalWindow(QWidget):
         self.stack = QStackedWidget()
         card_lay.addWidget(self.stack, stretch=1)
 
-        grip_row = QHBoxLayout()
-        grip_row.setContentsMargins(0, 0, 4, 4)
-        grip_row.addStretch()
+        # SizeGrip melayang bersih di pojok kanan bawah (tanpa membuang ruang strip bawah 16px)
         self.size_grip = QSizeGrip(self.card)
-        self.size_grip.setFixedSize(12, 12)
+        self.size_grip.setFixedSize(14, 14)
         self.size_grip.setStyleSheet("background: transparent;")
-        grip_row.addWidget(self.size_grip)
-        card_lay.addLayout(grip_row)
+        self.size_grip.raise_()
 
         root.addWidget(self.card)
 
@@ -1168,6 +1215,7 @@ class GedsTerminalWindow(QWidget):
             self.stack.setCurrentIndex(idx)
             w = self.stack.widget(idx)
             if isinstance(w, _TerminalTabWidget):
+                w._commit_resize()
                 self._update_header_chrome()
                 w.setFocus()
 
@@ -1185,6 +1233,19 @@ class GedsTerminalWindow(QWidget):
         self.tab_strip.setVisible(self.tabs.count() >= 2)
         self._update_header_chrome()
 
+    def _position_size_grip(self):
+        if hasattr(self, "size_grip") and hasattr(self, "card"):
+            self.size_grip.move(max(0, self.card.width() - 16), max(0, self.card.height() - 16))
+            self.size_grip.raise_()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._position_size_grip()
+        cur = self.stack.currentWidget()
+        if isinstance(cur, _TerminalTabWidget):
+            cur._commit_resize()
+        self._update_header_chrome()
+
     def _toggle_maximize(self):
         if self._is_maximized:
             if self._normal_geom:
@@ -1197,6 +1258,10 @@ class GedsTerminalWindow(QWidget):
                 g = scr.availableGeometry()
                 self.setGeometry(g.adjusted(10, 32, -10, -76))
             self._is_maximized = True
+        self._position_size_grip()
+        cur = self.stack.currentWidget()
+        if isinstance(cur, _TerminalTabWidget):
+            cur._commit_resize()
         self._update_header_chrome()
 
     def keyPressEvent(self, event: QKeyEvent):
@@ -1218,6 +1283,7 @@ class GedsTerminalWindow(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._position_size_grip()
         self._update_header_chrome()
 
     def mousePressEvent(self, event: QMouseEvent):
