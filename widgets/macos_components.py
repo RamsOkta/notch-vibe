@@ -729,3 +729,23 @@ class AirDropShelfWidget(QWidget):
             event.acceptProposedAction()
             return
         super().dropEvent(event)
+
+
+def paint_layered_shadow(painter: QPainter, card_rect: QRectF, radius: float = 16.0, spread: int = 8, max_alpha: int = 44):
+    """Menggambar drop-shadow halus murni di dalam margin jendela WA_TranslucentBackground.
+    Menghilangkan error Win32 'UpdateLayeredWindowIndirect failed' dan beban CPU Gaussian blur."""
+    if spread <= 0 or card_rect.width() <= 0 or card_rect.height() <= 0:
+        return
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
+    steps = min(5, max(2, spread // 2))
+    for i in range(steps, 0, -1):
+        frac = i / float(steps)
+        grow = frac * spread
+        alpha = max(3, int(round(max_alpha * ((1.0 - frac) ** 1.45 + 0.14))))
+        painter.setBrush(QColor(0, 0, 0, alpha))
+        r = card_rect.adjusted(-grow * 0.72, -grow * 0.45, grow * 0.72, grow)
+        painter.drawRoundedRect(r, radius + grow * 0.4, radius + grow * 0.4)
+    painter.restore()
+

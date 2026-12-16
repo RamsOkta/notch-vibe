@@ -25,11 +25,11 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLineEdit,
-    QListWidget, QListWidgetItem, QLabel, QFileIconProvider,
-    QGraphicsDropShadowEffect, QFrame
+    QListWidget, QListWidgetItem, QLabel, QFileIconProvider, QFrame
 )
 
 from core.config import FONT_FAMILY, UI_FONT, IS_WINDOWS, get_theme
+from widgets.macos_components import paint_layered_shadow
 from core.system_api import (
     APP_CATALOG,
     try_evaluate_math,
@@ -78,7 +78,7 @@ class LivingSearch(QWidget):
         self._win_manager = WindowManagerWin32()
         self._running_windows: list[dict] = []
 
-        self.setFixedSize(712, 448)
+        self.setFixedSize(712, 464)
 
         self._setup_ui()
         self.apply_theme(theme_key)
@@ -91,12 +91,6 @@ class LivingSearch(QWidget):
 
         self.container = QFrame(self)
         self.container.setObjectName("spotlightContainer")
-
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(36)
-        shadow.setColor(QColor(0, 0, 0, 175))
-        shadow.setOffset(0, 10)
-        self.container.setGraphicsEffect(shadow)
 
         container_layout = QVBoxLayout(self.container)
         container_layout.setContentsMargins(0, 0, 0, 0)
@@ -145,7 +139,9 @@ class LivingSearch(QWidget):
         left_layout.setSpacing(0)
 
         self.results_list = QListWidget()
-        self.results_list.setIconSize(QSize(28, 28))
+        self.results_list.setIconSize(QSize(26, 26))
+        self.results_list.setUniformItemSizes(True)
+        self.results_list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerItem)
         self.results_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.results_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.results_list.itemActivated.connect(self._on_item_activated)
@@ -167,6 +163,7 @@ class LivingSearch(QWidget):
         self.preview_icon = QLabel()
         self.preview_icon.setFixedSize(64, 64)
         self.preview_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview_icon.setStyleSheet("background: transparent; border: none;")
         preview_layout.addWidget(self.preview_icon, alignment=Qt.AlignmentFlag.AlignCenter)
 
         self.preview_title = QLabel("-")
@@ -268,9 +265,9 @@ class LivingSearch(QWidget):
                 outline: none;
             }}
             QListWidget::item {{
-                padding: 7px 12px;
+                padding: 8px 12px;
                 border-radius: 9px;
-                margin-bottom: 2px;
+                margin: 0px 4px 2px 0px;
                 font-size: 13px;
                 font-weight: 500;
                 color: {th['panel_text']};
@@ -611,6 +608,11 @@ class LivingSearch(QWidget):
                     self.terminal_requested.emit(sh_mode)
                     return
             launch_catalog_item(path, reveal=reveal)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        paint_layered_shadow(p, QRectF(self.container.geometry()), radius=18.0, spread=14, max_alpha=48)
+        super().paintEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent):
         key = event.key()

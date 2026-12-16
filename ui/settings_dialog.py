@@ -250,6 +250,29 @@ class GedsSettingsDialog(QDialog):
                 margin-bottom: -5px;
                 border-radius: 7px;
             }}
+            QScrollArea {{
+                background: transparent;
+                border: none;
+            }}
+            QScrollBar:vertical {{
+                background: transparent;
+                width: 6px;
+                margin: 4px 1px;
+            }}
+            QScrollBar::handle:vertical {{
+                background: rgba(255, 255, 255, 0.22);
+                border-radius: 3px;
+                min-height: 28px;
+            }}
+            QScrollBar::handle:vertical:hover {{
+                background: rgba(255, 255, 255, 0.38);
+            }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+                height: 0px;
+            }}
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+                background: transparent;
+            }}
         """)
 
         outer = QHBoxLayout(self)
@@ -656,7 +679,7 @@ class GedsSettingsDialog(QDialog):
         tw_lay.setContentsMargins(0, 0, 0, 0)
         tw_lay.setSpacing(6)
         self.cmb_term_theme = QComboBox()
-        self.cmb_term_theme.setStyleSheet("QComboBox { min-width: 132px; }")
+        self.cmb_term_theme.setStyleSheet("QComboBox { min-width: 132px; max-width: 158px; }")
         for tkey, tdata in TERMINAL_THEMES.items():
             lbl_t = tr("term_default_opt") if tkey == "windows_default" else tdata["name"]
             self.cmb_term_theme.addItem(lbl_t, tkey)

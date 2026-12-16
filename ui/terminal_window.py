@@ -28,8 +28,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QTabBar, QComboBox, QGraphicsDropShadowEffect, QMenu,
-    QSizeGrip, QStackedWidget
+    QFrame, QTabBar, QComboBox, QMenu, QSizeGrip, QStackedWidget
 )
 
 from core.config import IS_WINDOWS, FONT_FAMILY, UI_FONT
@@ -39,6 +38,7 @@ from core.conpty_vt import (
 )
 from core.system_api import TERMINAL_THEMES
 from core.i18n import tr
+from widgets.macos_components import paint_layered_shadow
 
 # TERMINAL_THEMES["palette"] memakai urutan Win32 ColorTable (Blue=1, Red=4),
 # sedangkan escape sequence ANSI SGR memakai urutan standar (Red=1, Blue=4).
@@ -191,7 +191,7 @@ class _TerminalTabWidget(QWidget):
 
         self._resize_timer = QTimer(self)
         self._resize_timer.setSingleShot(True)
-        self._resize_timer.setInterval(25)
+        self._resize_timer.setInterval(65)  # Debounce aman agar drag antar-display tidak memicu badai resize ConPTY
         self._resize_timer.timeout.connect(self._commit_resize)
 
         self._blink_timer = QTimer(self)
@@ -199,6 +199,7 @@ class _TerminalTabWidget(QWidget):
         self._blink_timer.timeout.connect(self._on_cursor_blink)
 
         self._pending_osc_title: Optional[str] = None
+        self._last_dpr = self.devicePixelRatioF()
         self.apply_theme(theme_key)
         self._start_shell()
 
@@ -223,11 +224,21 @@ class _TerminalTabWidget(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        self._commit_resize()
+        self.refresh_dpi_metrics(immediate_resize=True)
+
+    def refresh_dpi_metrics(self, immediate_resize: bool = False):
+        """Hitung ulang metrik font berdasarkan monitor/DPI aktif saat jendela pindah display."""
+        self._last_dpr = self.devicePixelRatioF()
+        self._update_metrics()
+        if immediate_resize:
+            self._commit_resize()
+        else:
+            self._schedule_resize()
+        self.update()
 
     def _update_metrics(self):
-        fmf = QFontMetricsF(self._font)
-        # Gunakan advance pecahan persis (QFontMetricsF) agar tidak ada drift +35..65px di HiDPI 150%!
+        # Sertakan `self` sebagai paint device agar pengukuran font mengikuti DPI monitor aktif (Display 1/2)
+        fmf = QFontMetricsF(self._font, self)
         self._cell_w = max(5.0, float(fmf.horizontalAdvance("M")))
         self._cell_h = max(12.0, float(math.ceil(fmf.lineSpacing())))
         self._ascent = float(fmf.ascent()) + max(0.0, (self._cell_h - float(fmf.height())) * 0.5)
@@ -252,13 +263,13 @@ class _TerminalTabWidget(QWidget):
         login_str = datetime.now().strftime("%a %b %d %H:%M:%S")
         if self.shell_mode == "cmd":
             # CMD asli via ConPTY: UTF-8, alias clear->cls, prompt kontras CMD oranye (tepat 1 spasi sesudah '>')
-            prompt_fmt = "$E[1;38;5;214mCMD$E[0m $E[90m%USERNAME%@MacBook$E[0m $E[38;5;117m$P$E[0m $E[32m$G$E[0m "
+            prompt_fmt = "$E[1;38;5;214mCMD$E[0m $E[90m%USERNAME%@Geds$E[0m $E[38;5;117m$P$E[0m $E[32m$G$E[0m "
             banner = f"Last login: {login_str} on ttys000 — Command Prompt (CMD)"
             return f'cmd.exe /Q /K "chcp 65001 >nul & doskey clear=cls >nul & prompt {prompt_fmt}& cls & echo {banner}"'
 
         # PowerShell asli via ConPTY: cetak warna via Write-Host -NoNewline dan return " " saja!
         # Ini WAJIB di Windows PowerShell 5.1 agar PSReadLine 2.0 menghitung kolom kursor 100% akurat
-        # dan tidak menimpa teks prompt saat user mengetik (bebas glitch "PS UCcd MacBook...").
+        # dan tidak menimpa teks prompt saat user mengetik.
         ps_script = (
             "[Console]::InputEncoding = [System.Text.Encoding]::UTF8\n"
             "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
@@ -282,7 +293,7 @@ class _TerminalTabWidget(QWidget):
             "    }\n"
             "    $Host.UI.RawUI.WindowTitle = $leaf\n"
             "    Write-Host -NoNewline -ForegroundColor Cyan 'PS '\n"
-            "    Write-Host -NoNewline -ForegroundColor DarkGray \"$env:USERNAME@MacBook \"\n"
+            "    Write-Host -NoNewline -ForegroundColor DarkGray \"$env:USERNAME@Geds \"\n"
             "    Write-Host -NoNewline -ForegroundColor Blue $leaf\n"
             "    if ($br) { Write-Host -NoNewline -ForegroundColor Magenta \" ($br)\" }\n"
             "    Write-Host -NoNewline -ForegroundColor Green ' >'\n"
@@ -345,6 +356,11 @@ class _TerminalTabWidget(QWidget):
             self._scroll_offset = min(self._scroll_offset, len(self.screen.scrollback))
             self.dimensions_changed.emit()
             self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        paint_layered_shadow(p, QRectF(self.card.geometry()), radius=12.0, spread=9, max_alpha=46)
+        super().paintEvent(event)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -491,11 +507,14 @@ class _TerminalTabWidget(QWidget):
         return False
 
     def event(self, ev: QEvent) -> bool:
-        if ev.type() == QEvent.Type.KeyPress:
+        et = ev.type()
+        if et == QEvent.Type.KeyPress:
             ke = ev  # type: ignore
             if isinstance(ke, QKeyEvent) and ke.key() in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab):
                 self.keyPressEvent(ke)
                 return True
+        elif et == QEvent.Type.DevicePixelRatioChange:
+            self.refresh_dpi_metrics(immediate_resize=False)
         return super().event(ev)
 
     def keyPressEvent(self, event: QKeyEvent):
@@ -523,7 +542,7 @@ class _TerminalTabWidget(QWidget):
         if ctrl and shift and key == Qt.Key.Key_C:
             self.copy_selection()
             return
-        if ctrl and shift and key == Qt.Key.Key_K:
+        if ctrl and shift and key == Qt.Key.Key_L:
             self.clear_scrollback()
             return
         if ctrl and key == Qt.Key.Key_C and not alt:
@@ -736,14 +755,14 @@ class _TerminalTabWidget(QWidget):
         act_copy.setEnabled(self.has_selection())
         act_copy.triggered.connect(self.copy_selection)
 
-        act_paste = menu.addAction("Paste")
+        act_paste = menu.addAction(tr("term_ctx_paste"))
         act_paste.triggered.connect(self.paste_clipboard)
 
         menu.addSeparator()
-        act_clear = menu.addAction("Clear Screen")
+        act_clear = menu.addAction(tr("term_ctx_clear"))
         act_clear.triggered.connect(self.clear_scrollback)
 
-        act_int = menu.addAction("Send Interrupt (Ctrl+C)")
+        act_int = menu.addAction(tr("term_ctx_interrupt"))
         act_int.triggered.connect(self.send_interrupt)
 
         menu.exec(self.mapToGlobal(pos))
@@ -780,8 +799,9 @@ class _TerminalTabWidget(QWidget):
         sel = self._ordered_selection()
 
         # Clip area teks secara ketat di dalam grid (cols × rows) agar tidak pernah menyentuh scrollbar/tepi
+        # (+3.0px kanan hanya untuk bilah kursor 2px saat wrap_pending di kolom terakhir)
         p.save()
-        p.setClipRect(QRectF(px - 1.0, py - 1.0, cols * cw + 2.0, rows * ch + 2.0), Qt.ClipOperation.IntersectClip)
+        p.setClipRect(QRectF(px - 1.0, py - 1.0, cols * cw + 4.0, rows * ch + 2.0), Qt.ClipOperation.IntersectClip)
 
         # Precompute font variants once per frame
         font_normal = self._font
@@ -872,15 +892,17 @@ class _TerminalTabWidget(QWidget):
         if self._scroll_offset == 0 and self.screen.cursor_visible:
             cur_col = max(0, min(cols - 1, self.screen.col))
             cur_row = max(0, min(rows - 1, self.screen.row))
-            cx = px + cur_col * cw
+            # Saat wrap_pending di kolom terakhir, kursor berada TEPAT sesudah huruf terakhir (tidak memotong huruf)
+            cx = px + (cols * cw if (self.screen.wrap_pending and cur_col == cols - 1) else cur_col * cw)
             cy = py + cur_row * ch
             if self.hasFocus():
                 if self._cursor_blink_on:
                     p.fillRect(QRectF(cx, cy + 1.0, 2.0, ch - 2.0), acc_col)
             else:
+                box_x = px + cur_col * cw
                 p.setPen(QPen(QColor(acc_col.red(), acc_col.green(), acc_col.blue(), 170), 1.0))
                 p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawRect(QRectF(cx, cy + 1.0, max(5.0, cw - 1.0), ch - 2.0))
+                p.drawRect(QRectF(box_x, cy + 1.0, max(5.0, cw - 1.0), ch - 2.0))
 
         p.restore()
 
@@ -922,6 +944,8 @@ class GedsTerminalWindow(QWidget):
         self._drag_pos: Optional[QPoint] = None
         self._is_maximized = False
         self._normal_geom: Optional[QRect] = None
+        self._screen_hooked = False
+        self._last_screen_name = ""
 
         root = QVBoxLayout(self)
         root.setContentsMargins(10, 10, 10, 10)
@@ -929,11 +953,6 @@ class GedsTerminalWindow(QWidget):
 
         self.card = QFrame()
         self.card.setObjectName("macTermCard")
-        shadow = QGraphicsDropShadowEffect(self.card)
-        shadow.setBlurRadius(28)
-        shadow.setOffset(0, 8)
-        shadow.setColor(QColor(0, 0, 0, 155))
-        self.card.setGraphicsEffect(shadow)
 
         card_lay = QVBoxLayout(self.card)
         card_lay.setContentsMargins(0, 0, 0, 0)
@@ -985,7 +1004,7 @@ class GedsTerminalWindow(QWidget):
         self.btn_new_tab = QPushButton("+")
         self.btn_new_tab.setFixedSize(22, 22)
         self.btn_new_tab.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.btn_new_tab.setToolTip("New Tab (PowerShell / CMD)")
+        self.btn_new_tab.setToolTip(tr("term_new_tab_tip"))
         new_menu = QMenu(self.btn_new_tab)
         new_menu.setStyleSheet(
             f"QMenu {{ background: #1C1E26; color: #FFF; border: 1px solid rgba(255,255,255,0.16); "
@@ -993,9 +1012,9 @@ class GedsTerminalWindow(QWidget):
             f"QMenu::item {{ padding: 5px 14px; border-radius: 5px; }} "
             f"QMenu::item:selected {{ background: #0A84FF; }}"
         )
-        act_ps = new_menu.addAction("New PowerShell Tab (PS)")
+        act_ps = new_menu.addAction(tr("term_new_ps"))
         act_ps.triggered.connect(lambda: self.add_tab("powershell"))
-        act_cmd = new_menu.addAction("New Command Prompt Tab (CMD)")
+        act_cmd = new_menu.addAction(tr("term_new_cmd"))
         act_cmd.triggered.connect(lambda: self.add_tab("cmd"))
         self.btn_new_tab.setMenu(new_menu)
 
@@ -1238,25 +1257,80 @@ class GedsTerminalWindow(QWidget):
             self.size_grip.move(max(0, self.card.width() - 16), max(0, self.card.height() - 16))
             self.size_grip.raise_()
 
+    def _clamp_to_current_screen(self):
+        scr = self.screen()
+        if not scr:
+            return
+        avail = scr.availableGeometry()
+        max_w = max(self.minimumWidth(), avail.width() - 16)
+        max_h = max(self.minimumHeight(), avail.height() - 16)
+        if self.width() > max_w or self.height() > max_h:
+            new_w = min(self.width(), max_w)
+            new_h = min(self.height(), max_h)
+            nx = max(avail.x(), min(self.x(), avail.right() - new_w))
+            ny = max(avail.y(), min(self.y(), avail.bottom() - new_h))
+            self.setGeometry(nx, ny, new_w, new_h)
+        self._position_size_grip()
+        for i in range(self.stack.count()):
+            w = self.stack.widget(i)
+            if isinstance(w, _TerminalTabWidget):
+                w.refresh_dpi_metrics(immediate_resize=(i == self.stack.currentIndex()))
+        self._update_header_chrome()
+
+    def _on_screen_changed(self, new_screen):
+        """Tangani perpindahan monitor beda DPI (misal 150% -> 100%) tanpa jendela melar/terpotong."""
+        if not new_screen:
+            return
+        sname = new_screen.name()
+        if sname == self._last_screen_name:
+            return
+        self._last_screen_name = sname
+        # Jalankan segera DAN sesudah WM_DPICHANGED selesai menerapkan resize 1.5x di Qt Windows!
+        self._clamp_to_current_screen()
+        QTimer.singleShot(0, self._clamp_to_current_screen)
+        QTimer.singleShot(80, self._clamp_to_current_screen)
+
+    def event(self, ev: QEvent) -> bool:
+        if ev.type() == QEvent.Type.DevicePixelRatioChange:
+            QTimer.singleShot(0, self._clamp_to_current_screen)
+            QTimer.singleShot(80, self._clamp_to_current_screen)
+        return super().event(ev)
+
     def showEvent(self, event):
         super().showEvent(event)
+        if not self._screen_hooked and self.windowHandle():
+            self._screen_hooked = True
+            scr = self.windowHandle().screen()
+            self._last_screen_name = scr.name() if scr else ""
+            self.windowHandle().screenChanged.connect(self._on_screen_changed)
         self._position_size_grip()
         cur = self.stack.currentWidget()
         if isinstance(cur, _TerminalTabWidget):
-            cur._commit_resize()
+            cur.refresh_dpi_metrics(immediate_resize=True)
         self._update_header_chrome()
 
     def _toggle_maximize(self):
         if self._is_maximized:
             if self._normal_geom:
-                self.setGeometry(self._normal_geom)
+                scr = self.screen()
+                geom = QRect(self._normal_geom)
+                if scr and not scr.availableGeometry().intersects(geom):
+                    ag = scr.availableGeometry()
+                    w = min(geom.width(), ag.width() - 24)
+                    h = min(geom.height(), ag.height() - 24)
+                    geom = QRect(ag.x() + (ag.width() - w) // 2, ag.y() + (ag.height() - h) // 2, w, h)
+                self.setGeometry(geom)
             self._is_maximized = False
         else:
             self._normal_geom = self.geometry()
             scr = self.screen()
             if scr:
                 g = scr.availableGeometry()
-                self.setGeometry(g.adjusted(10, 32, -10, -76))
+                # Hanya sisakan ruang Notch & Dock pada layar utama; di Display 2 manfaatkan layar penuh rapi
+                if scr == QApplication.primaryScreen():
+                    self.setGeometry(g.adjusted(10, 32, -10, -76))
+                else:
+                    self.setGeometry(g.adjusted(8, 8, -8, -8))
             self._is_maximized = True
         self._position_size_grip()
         cur = self.stack.currentWidget()
@@ -1281,6 +1355,11 @@ class GedsTerminalWindow(QWidget):
                 return
         super().keyPressEvent(event)
 
+    def paintEvent(self, event):
+        p = QPainter(self)
+        paint_layered_shadow(p, QRectF(self.card.geometry()), radius=12.0, spread=9, max_alpha=46)
+        super().paintEvent(event)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._position_size_grip()
@@ -1288,6 +1367,13 @@ class GedsTerminalWindow(QWidget):
 
     def mousePressEvent(self, event: QMouseEvent):
         if event.button() == Qt.MouseButton.LeftButton and event.pos().y() <= 48:
+            if self._is_maximized:
+                self._is_maximized = False
+            # Gunakan native OS system move agar drag antar-display beda DPI (150% <-> 100%) 100% mulus!
+            wh = self.windowHandle()
+            if wh and wh.startSystemMove():
+                event.accept()
+                return
             self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
             event.accept()
             return

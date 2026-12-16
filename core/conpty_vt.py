@@ -234,6 +234,7 @@ class VT100Screen:
                     self._state = "NORMAL"
                 elif o == 0x1B:
                     self._state = "ESC"
+                    self._esc_inter = ""
                 elif o < 0x20:
                     self._handle_c0(o)
                 else:
@@ -473,6 +474,11 @@ class VT100Screen:
             # Handle `>c` DA2 or cursor style ` q` gracefully
             if final == "c" and self.on_reply:
                 self.on_reply(b"\x1b[>0;10;1c")
+            return
+
+        # Windows 10 ConPTY terkadang mengirim `\x1b[25l` / `\x1b[25h` tanpa tanda `?` saat redraw resize
+        if final in ("h", "l") and clean_p == "25":
+            self.cursor_visible = (final == "h")
             return
 
         if final == "A":  # CUU

@@ -15,15 +15,15 @@ import subprocess
 import ctypes
 
 from PyQt6.QtCore import Qt, QPoint, QRectF, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QCursor, QKeyEvent
+from PyQt6.QtGui import QColor, QFont, QCursor, QKeyEvent, QPainter
 from PyQt6.QtWidgets import (
-    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QGraphicsDropShadowEffect
+    QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame
 )
 
 from core.config import IS_WINDOWS, FONT_FAMILY, UI_FONT, get_theme
 from core.i18n import tr
 from widgets import AppleAlbumArtWidget, MediaIconButton, MacCapsuleSlider
+from widgets.macos_components import paint_layered_shadow
 from core.system_api import (
     SystemAudioController,
     SystemBrightnessController,
@@ -147,12 +147,6 @@ class ControlCenterPopup(QWidget):
         self.card = QFrame(self)
         self.card.setObjectName("ccCard")
 
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(30)
-        shadow.setColor(QColor(0, 0, 0, 150))
-        shadow.setOffset(0, 8)
-        self.card.setGraphicsEffect(shadow)
-
         lay = QVBoxLayout(self.card)
         lay.setContentsMargins(12, 12, 12, 12)
         lay.setSpacing(10)
@@ -160,7 +154,7 @@ class ControlCenterPopup(QWidget):
         # 1. Header mini + Baterai
         top_hdr = QHBoxLayout()
         top_hdr.setContentsMargins(2, 0, 2, 0)
-        self.lbl_cc_title = QLabel("Control Center")
+        self.lbl_cc_title = QLabel(tr("cc_title"))
         self.lbl_cc_title.setFont(QFont(UI_FONT, 10, QFont.Weight.Bold))
         top_hdr.addWidget(self.lbl_cc_title)
         top_hdr.addStretch()
@@ -194,7 +188,7 @@ class ControlCenterPopup(QWidget):
         self.tile_win_qs.set_badge_glyph("≡")
         self.tile_win_qs.clicked.connect(self._open_native_qs)
 
-        self.tile_cfg = _BentoTileButton("Setelan", "Geds N&D", active_blue=False)
+        self.tile_cfg = _BentoTileButton(tr("cc_settings"), "Geds N&D", active_blue=False)
         self.tile_cfg.set_badge_glyph("⚙")
         self.tile_cfg.clicked.connect(self._open_settings)
 
@@ -210,7 +204,7 @@ class ControlCenterPopup(QWidget):
         dl.setContentsMargins(10, 8, 10, 9)
         dl.setSpacing(6)
         dh = QHBoxLayout()
-        self.lbl_disp = QLabel("Tampilan")
+        self.lbl_disp = QLabel(tr("cc_display"))
         self.lbl_disp.setFont(QFont(UI_FONT, 8, QFont.Weight.Bold))
         self.lbl_disp_val = QLabel("50%")
         self.lbl_disp_val.setFont(QFont(UI_FONT, 8, QFont.Weight.Medium))
@@ -231,7 +225,7 @@ class ControlCenterPopup(QWidget):
         sl.setContentsMargins(10, 8, 10, 9)
         sl.setSpacing(6)
         sh = QHBoxLayout()
-        self.lbl_snd = QLabel("Suara")
+        self.lbl_snd = QLabel(tr("cc_sound"))
         self.lbl_snd.setFont(QFont(UI_FONT, 8, QFont.Weight.Bold))
         self.lbl_snd_val = QLabel("50%")
         self.lbl_snd_val.setFont(QFont(UI_FONT, 8, QFont.Weight.Medium))
@@ -258,9 +252,9 @@ class ControlCenterPopup(QWidget):
 
         m_col = QVBoxLayout()
         m_col.setSpacing(1)
-        self.lbl_m_title = QLabel("Tidak ada musik")
+        self.lbl_m_title = QLabel(tr("no_music"))
         self.lbl_m_title.setFont(QFont(UI_FONT, 9, QFont.Weight.Bold))
-        self.lbl_m_artist = QLabel("Putar Spotify / YouTube")
+        self.lbl_m_artist = QLabel(tr("play_hint"))
         self.lbl_m_artist.setFont(QFont(UI_FONT, 7))
         m_col.addWidget(self.lbl_m_title)
         m_col.addWidget(self.lbl_m_artist)
@@ -277,12 +271,12 @@ class ControlCenterPopup(QWidget):
         # 6. Bottom Action Buttons (Screenshot & Lock PC)
         bot = QHBoxLayout()
         bot.setSpacing(8)
-        self.btn_snip = QPushButton("Tangkapan Layar")
+        self.btn_snip = QPushButton(tr("cc_snip"))
         self.btn_snip.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.btn_snip.setFixedHeight(28)
         self.btn_snip.clicked.connect(self._action_snip)
 
-        self.btn_lock = QPushButton("Kunci Layar")
+        self.btn_lock = QPushButton(tr("cc_lock"))
         self.btn_lock.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.btn_lock.setFixedHeight(28)
         self.btn_lock.clicked.connect(self._action_lock)
@@ -456,6 +450,11 @@ class ControlCenterPopup(QWidget):
         self.hide()
         if IS_WINDOWS:
             ctypes.windll.user32.LockWorkStation()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        paint_layered_shadow(p, QRectF(self.card.geometry()), radius=20.0, spread=12, max_alpha=44)
+        super().paintEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent):
         if event.key() == Qt.Key.Key_Escape:

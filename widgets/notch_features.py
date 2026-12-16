@@ -29,11 +29,11 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit,
     QTextEdit, QListWidget, QListWidgetItem, QFrame, QApplication, QSlider,
-    QScrollArea, QStackedWidget, QFileDialog, QComboBox, QCheckBox, QGraphicsDropShadowEffect,
-    QFileIconProvider
+    QScrollArea, QStackedWidget, QFileDialog, QComboBox, QCheckBox, QFileIconProvider
 )
 
 from core.config import FONT_FAMILY, UI_FONT, IS_WINDOWS
+from widgets.macos_components import paint_layered_shadow
 from core.system_api import (
     WindowManagerWin32,
     AudioPeakAndMixerController,
@@ -242,7 +242,8 @@ class SoundMixerWidget(QWidget):
             sld.setRange(0, 100)
             sld.setValue(s["volume"])
             sld.setStyleSheet("""
-                QSlider::groove:horizontal { height: 4px; background: rgba(255,255,255,0.16); border-radius: 2px; }
+                QSlider { background: transparent; border: none; }
+                QSlider::groove:horizontal { height: 4px; background: rgba(255,255,255,0.16); border-radius: 2px; border: none; }
                 QSlider::sub-page:horizontal { background: #0A84FF; border-radius: 2px; }
                 QSlider::handle:horizontal { background: #FFFFFF; width: 12px; height: 12px; margin-top: -4px; margin-bottom: -4px; border-radius: 6px; }
             """)
@@ -692,8 +693,8 @@ class FocusProductivityWidget(QWidget):
             mode_row.addWidget(b)
 
         self.cmb_mascot = QComboBox()
-        for key, lbl in (("orb", "Maskot: Orb"), ("cat", "Maskot: Kucing"), ("rocket", "Maskot: Roket"), ("spark", "Maskot: Bintang")):
-            self.cmb_mascot.addItem(lbl, key)
+        for key, tr_k in (("orb", "mascot_orb"), ("cat", "mascot_cat"), ("rocket", "mascot_rocket"), ("spark", "mascot_spark")):
+            self.cmb_mascot.addItem(tr(tr_k), key)
         idx = self.cmb_mascot.findData(initial_mascot)
         if idx >= 0:
             self.cmb_mascot.setCurrentIndex(idx)
@@ -831,6 +832,10 @@ class FocusProductivityWidget(QWidget):
         self.b_rem_tab.setText(tr("tab_reminders"))
         self.notes_edit.setPlaceholderText(tr("ph_notes"))
         self.rem_input.setPlaceholderText(tr("ph_reminder"))
+        mascot_keys = ("mascot_orb", "mascot_cat", "mascot_rocket", "mascot_spark")
+        for i, mk in enumerate(mascot_keys):
+            if i < self.cmb_mascot.count():
+                self.cmb_mascot.setItemText(i, tr(mk))
 
     def _switch_right_tab(self, idx: int):
         self.r_stack.setCurrentIndex(idx)
@@ -1728,15 +1733,11 @@ class NotchCommandPalette(QWidget):
 
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 12, 12, 12)
-        card = QFrame()
-        card.setObjectName("paletteCard")
-        card.setStyleSheet("QFrame#paletteCard { background: rgba(16, 18, 26, 245); border: 1px solid rgba(255,255,255,0.16); border-radius: 16px; }")
-        sh = QGraphicsDropShadowEffect(self)
-        sh.setBlurRadius(30)
-        sh.setColor(QColor(0, 0, 0, 180))
-        card.setGraphicsEffect(sh)
+        self.card = QFrame()
+        self.card.setObjectName("paletteCard")
+        self.card.setStyleSheet("QFrame#paletteCard { background: rgba(16, 18, 26, 245); border: 1px solid rgba(255,255,255,0.16); border-radius: 16px; }")
 
-        lay = QVBoxLayout(card)
+        lay = QVBoxLayout(self.card)
         lay.setContentsMargins(12, 10, 12, 8)
         lay.setSpacing(8)
 
@@ -1754,7 +1755,7 @@ class NotchCommandPalette(QWidget):
         self.list_w.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.list_w.setStyleSheet("""
             QListWidget { background: transparent; border: none; color: #FFFFFF; font-size: 12px; outline: none; }
-            QListWidget::item { padding: 6px 10px; border-radius: 8px; margin-bottom: 2px; }
+            QListWidget::item { padding: 6px 10px; border-radius: 8px; margin: 0px 5px 2px 0px; }
             QListWidget::item:selected { background: #0A84FF; color: #FFFFFF; }
             QListWidget::item:hover:!selected { background: rgba(255,255,255,0.08); }
             QScrollBar:vertical { background: transparent; width: 4px; margin: 4px 1px; }
@@ -1769,9 +1770,14 @@ class NotchCommandPalette(QWidget):
         self.footer_lbl.setStyleSheet(f"border: none; background: transparent; color: rgba(255,255,255,0.45); font-size: 10px; font-family: {FONT_FAMILY}; padding: 0 4px;")
         lay.addWidget(self.footer_lbl)
 
-        root.addWidget(card)
+        root.addWidget(self.card)
         APP_CATALOG.ensure_indexed_async()
         self._populate("")
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        paint_layered_shadow(p, QRectF(self.card.geometry()), radius=16.0, spread=10, max_alpha=48)
+        super().paintEvent(event)
 
     @staticmethod
     def _build_commands() -> list[tuple[str, str, str]]:

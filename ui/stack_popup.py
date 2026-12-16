@@ -12,16 +12,17 @@ import os
 import time
 
 from PyQt6.QtCore import (
-    Qt, QPoint, QSize, QFileInfo, QUrl, QMimeData
+    Qt, QPoint, QRectF, QSize, QFileInfo, QUrl, QMimeData
 )
-from PyQt6.QtGui import QColor, QFont, QCursor, QKeyEvent, QDrag, QIcon
+from PyQt6.QtGui import QColor, QFont, QCursor, QKeyEvent, QDrag, QIcon, QPainter
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QListWidget, QListWidgetItem, QFrame, QFileIconProvider, QGraphicsDropShadowEffect
+    QListWidget, QListWidgetItem, QFrame, QFileIconProvider
 )
 
 from core.config import FONT_FAMILY, UI_FONT, get_theme
 from core.i18n import tr
+from widgets.macos_components import paint_layered_shadow
 
 
 def _fmt_size(num_bytes: int) -> str:
@@ -90,12 +91,6 @@ class DownloadsStackPopup(QWidget):
         self.card = QFrame(self)
         self.card.setObjectName("stackCard")
 
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(28)
-        shadow.setColor(QColor(0, 0, 0, 150))
-        shadow.setOffset(0, 8)
-        self.card.setGraphicsEffect(shadow)
-
         lay = QVBoxLayout(self.card)
         lay.setContentsMargins(12, 12, 12, 10)
         lay.setSpacing(8)
@@ -103,7 +98,7 @@ class DownloadsStackPopup(QWidget):
         # Header
         hdr = QHBoxLayout()
         hdr.setContentsMargins(4, 0, 4, 0)
-        self.lbl_title = QLabel("Unduhan (Downloads)")
+        self.lbl_title = QLabel(tr("stack_title"))
         self.lbl_title.setFont(QFont(UI_FONT, 10, QFont.Weight.Bold))
         self.lbl_count = QLabel("")
         self.lbl_count.setFont(QFont(UI_FONT, 8))
@@ -120,7 +115,7 @@ class DownloadsStackPopup(QWidget):
         lay.addWidget(self.file_list, stretch=1)
 
         # Footer "Buka di Explorer"
-        self.btn_open_folder = QPushButton("Buka di File Explorer  →")
+        self.btn_open_folder = QPushButton(tr("stack_open"))
         self.btn_open_folder.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.btn_open_folder.setFixedHeight(30)
         self.btn_open_folder.clicked.connect(self._open_downloads_folder)
@@ -230,8 +225,9 @@ class DownloadsStackPopup(QWidget):
             return
 
         for _, name, path, size_b, is_dir in top_entries:
-            short = name if len(name) <= 30 else name[:27] + "..."
-            meta = "Folder" if is_dir else _fmt_size(size_b)
+            # Potong nama file dengan aman (maks 22 karakter) agar ukuran file (KB/MB) selalu utuh terbaca
+            short = name if len(name) <= 22 else name[:19] + "..."
+            meta = tr("spot_folder") if is_dir else _fmt_size(size_b)
             item = QListWidgetItem(f"{short}  ·  {meta}")
             item.setToolTip(tr("stack_item_tip", name=name))
             item.setData(Qt.ItemDataRole.UserRole, path)
@@ -275,6 +271,11 @@ class DownloadsStackPopup(QWidget):
             os.startfile(self.downloads_dir)
         except Exception:
             pass
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        paint_layered_shadow(p, QRectF(self.card.geometry()), radius=18.0, spread=12, max_alpha=44)
+        super().paintEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent):
         if event.key() == Qt.Key.Key_Escape:

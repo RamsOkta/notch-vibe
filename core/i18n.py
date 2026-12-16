@@ -668,6 +668,16 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
     "term_popout": {"id": "↗ macOS App", "en": "↗ macOS App", "ja": "↗ macOS 端末"},
     "dock_menu_mac_term": {"id": "Buka Geds macOS Terminal (PowerShell & CMD)", "en": "Open Geds macOS Terminal (PowerShell & CMD)", "ja": "Geds macOS 端末を開く (PS/CMD)"},
     "dock_menu_classic_term": {"id": "Buka PowerShell / CMD Klasik Windows", "en": "Open Classic Windows Console", "ja": "クラシック Windows コンソールを開く"},
+    "mascot_orb": {"id": "Maskot: Orb", "en": "Mascot: Orb", "ja": "マスコット: オーブ"},
+    "mascot_cat": {"id": "Maskot: Kucing", "en": "Mascot: Cat", "ja": "マスコット: ネコ"},
+    "mascot_rocket": {"id": "Maskot: Roket", "en": "Mascot: Rocket", "ja": "マスコット: ロケット"},
+    "mascot_spark": {"id": "Maskot: Bintang", "en": "Mascot: Spark", "ja": "マスコット: スター"},
+    "term_ctx_paste": {"id": "Tempel (Paste)", "en": "Paste", "ja": "貼り付け"},
+    "term_ctx_clear": {"id": "Bersihkan Layar", "en": "Clear Screen", "ja": "画面をクリア"},
+    "term_ctx_interrupt": {"id": "Kirim Interrupt (Ctrl+C)", "en": "Send Interrupt (Ctrl+C)", "ja": "割り込みを送信 (Ctrl+C)"},
+    "term_new_tab_tip": {"id": "Tab Baru (PowerShell / CMD)", "en": "New Tab (PowerShell / CMD)", "ja": "新しいタブ (PowerShell / CMD)"},
+    "term_new_ps": {"id": "Tab PowerShell Baru (PS)", "en": "New PowerShell Tab (PS)", "ja": "新しい PowerShell タブ (PS)"},
+    "term_new_cmd": {"id": "Tab Command Prompt Baru (CMD)", "en": "New Command Prompt Tab (CMD)", "ja": "新しいコマンド プロンプト タブ (CMD)"},
 }
 
 _ACTIVE_LANG: str = "id"
@@ -690,7 +700,7 @@ def detect_system_language() -> str:
         except Exception:
             pass
     try:
-        loc = (locale.getdefaultlocale()[0] or "").lower()
+        loc = (locale.getlocale()[0] or "").lower()
         if loc.startswith(("id", "ms")):
             return "id"
         if loc.startswith("ja"):
