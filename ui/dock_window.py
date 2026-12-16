@@ -126,7 +126,9 @@ class LivingDock(QWidget):
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.Tool
+            | Qt.WindowType.WindowDoesNotAcceptFocus
         )
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setMouseTracking(True)
         self.setAcceptDrops(True)
@@ -1144,23 +1146,33 @@ class LivingDock(QWidget):
 
     def _focus_or_cycle_windows(self, windows: list[dict]):
         """
-        Jika aplikasi hanya punya 1 jendela: klik toggle fokus / minimize.
-        Jika aplikasi punya banyak jendela terbuka (misal 2 browser / 2 Explorer):
-        klik bergantian berpindah antar jendela aplikasi tersebut layaknya macOS!
+        Logika autentik macOS Dock:
+        - 1 jendela: toggle fokus / minimize.
+        - Banyak jendela (misal 2-3 jendela VS Code / Browser):
+          * Jika aplikasi TIDAK sedang aktif di depan (atau semua jendela minimized):
+            angkat SELURUH jendela terbuka aplikasi tersebut ke depan bersama-sama (seperti macOS!).
+          * Jika aplikasi SUDAH aktif di depan lalu diklik lagi:
+            berpindah (cycle) secara deterministik ke jendela berikutnya (termasuk memulihkan yg minimized)!
         """
         if not windows or not IS_WINDOWS:
             return
-        if len(windows) == 1:
-            self.win_manager.focus_window(windows[0]["hwnd"], toggle_minimize=True)
+        valid = [w for w in windows if w.get("hwnd")]
+        if not valid:
+            return
+        if len(valid) == 1:
+            self.win_manager.focus_window(valid[0]["hwnd"], toggle_minimize=True)
             return
 
         fg = user32.GetForegroundWindow()
-        hwnds = [w["hwnd"] for w in windows if w.get("hwnd")]
+        # Urutan stabil berdasar HWND agar tidak berbalik arah saat Z-order berubah
+        stable = sorted(valid, key=lambda w: w["hwnd"])
+        hwnds = [w["hwnd"] for w in stable]
+
         if fg in hwnds:
             next_idx = (hwnds.index(fg) + 1) % len(hwnds)
             self.win_manager.focus_window(hwnds[next_idx], toggle_minimize=False)
         else:
-            self.win_manager.focus_window(hwnds[0], toggle_minimize=False)
+            self.win_manager.bring_app_windows_to_front(stable, restore_minimized=False)
 
     def _launch_new_instance(self, item: dict):
         action = item.get("action")
@@ -1891,7 +1903,9 @@ class LivingDock(QWidget):
             )
         # 6. Authentic macOS Speech-Bubble Tooltip (dengan segitiga ▼)
         elif hovered_rect is not None and hovered_name:
-            self._draw_speech_tooltip(painter, hovered_rect, hovered_name, danger=False)
+            wins = self.current_display_items[self.hovered_item_idx].get("windows", [])
+            tt_text = f"{hovered_name} ({len(wins)})" if len(wins) > 1 else hovered_name
+            self._draw_speech_tooltip(painter, hovered_rect, tt_text, danger=False)
 
     def _draw_speech_tooltip(self, painter: QPainter, target_rect: QRectF, text: str, danger: bool = False):
         """Tooltip khas macOS Dock lengkap dengan segitiga penunjuk ▼ di tengah bawah."""

@@ -924,6 +924,7 @@ class WindowManagerWin32:
                 "hwnd": hwnd,
                 "title": title,
                 "minimized": bool(user32.IsIconic(hwnd)),
+                "z_order": len(seen_pids),
             }
 
             if exe_name not in found:
@@ -947,6 +948,15 @@ class WindowManagerWin32:
                 user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
         except Exception:
             pass
+
+        # Urutkan jendela tiap aplikasi secara stabil berdasar HWND agar cycling tidak berbalik arah tiap refresh Z-order!
+        for data in found.values():
+            wins = data.get("windows", [])
+            if len(wins) > 1:
+                wins.sort(key=lambda w: w["hwnd"])
+                top_w = min(wins, key=lambda w: w.get("z_order", 0))
+                data["hwnd"] = top_w["hwnd"]
+                data["title"] = top_w["title"]
 
         # Bersihkan cache PID yang sudah mati agar RAM tetap nol-leak
         if len(self._pid_exe_cache) > 64:
@@ -1138,6 +1148,48 @@ class WindowManagerWin32:
             else:
                 user32.SetForegroundWindow(hwnd)
                 user32.BringWindowToTop(hwnd)
+            return True
+        except Exception:
+            return False
+
+    @staticmethod
+    def bring_app_windows_to_front(windows: list[dict], restore_minimized: bool = False) -> bool:
+        """
+        Logika macOS Dock: saat berpindah ke aplikasi yang memiliki banyak jendela,
+        angkat SELURUH jendela terbuka aplikasi tersebut ke depan secara serentak (atau pulihkan jika semuanya minimized).
+        """
+        if not IS_WINDOWS or not windows:
+            return False
+        try:
+            non_min = [w for w in windows if not user32.IsIconic(w["hwnd"])]
+            targets = non_min if (non_min and not restore_minimized) else list(windows)
+            # Urutkan dari belakang ke depan (z_order terbesar -> terkecil) sehingga jendela terakhir aktif berada paling atas
+            targets.sort(key=lambda w: w.get("z_order", 0), reverse=True)
+            fg_hwnd = user32.GetForegroundWindow()
+            fore_thread = user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
+            app_thread = kernel32.GetCurrentThreadId()
+            attached = False
+            if fore_thread and fore_thread != app_thread:
+                attached = bool(user32.AttachThreadInput(fore_thread, app_thread, True))
+            try:
+                for idx, w in enumerate(targets):
+                    h = w["hwnd"]
+                    if not h:
+                        continue
+                    if user32.IsIconic(h):
+                        user32.ShowWindow(h, 9)  # SW_RESTORE
+                    else:
+                        user32.ShowWindow(h, 5)  # SW_SHOW
+                    if idx < len(targets) - 1:
+                        # SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+                        user32.SetWindowPos(wintypes.HWND(h), 0, 0, 0, 0, 0, 0x0013)
+                top_h = targets[-1]["hwnd"]
+                if top_h:
+                    user32.SetForegroundWindow(top_h)
+                    user32.BringWindowToTop(top_h)
+            finally:
+                if attached:
+                    user32.AttachThreadInput(fore_thread, app_thread, False)
             return True
         except Exception:
             return False
@@ -1868,6 +1920,226 @@ def execute_system_action(action_id: str) -> bool:
     except Exception:
         pass
     return False
+
+
+TERMINAL_THEMES: dict[str, dict] = {
+    "macos_dark": {
+        "name": "macOS Dark Glass",
+        "bg": "#0D0F17",
+        "fg": "#E5E7EB",
+        "accent": "#38BDF8",
+        "alpha": 238,
+        # 16 ANSI colors (#00 Black .. #15 Bright White) -> Win32 ColorTable00..15
+        "palette": [
+            "#0D0F17", "#0A84FF", "#34D399", "#38BDF8",
+            "#FF453A", "#BF5AF2", "#FBBF24", "#E5E7EB",
+            "#4B5563", "#60A5FA", "#6EE7B7", "#7DD3FC",
+            "#FCA5A5", "#D8B4FE", "#FDE047", "#FFFFFF",
+        ],
+    },
+    "oled_black": {
+        "name": "Pure OLED Midnight",
+        "bg": "#000000",
+        "fg": "#F8FAFC",
+        "accent": "#38BDF8",
+        "alpha": 246,
+        "palette": [
+            "#000000", "#3B82F6", "#10B981", "#06B6D4",
+            "#EF4444", "#A855F7", "#F59E0B", "#F8FAFC",
+            "#64748B", "#60A5FA", "#34D399", "#22D3EE",
+            "#F87171", "#C084FC", "#FBBF24", "#FFFFFF",
+        ],
+    },
+    "cyber_dracula": {
+        "name": "Dracula Modern",
+        "bg": "#1E1F29",
+        "fg": "#F8F8F2",
+        "accent": "#BD93F9",
+        "alpha": 240,
+        "palette": [
+            "#1E1F29", "#6272A4", "#50FA7B", "#8BE9FD",
+            "#FF5555", "#BD93F9", "#FFB86C", "#F8F8F2",
+            "#44475A", "#8BE9FD", "#69FF94", "#A4FFFF",
+            "#FF6E6E", "#FF79C6", "#F1FA8C", "#FFFFFF",
+        ],
+    },
+    "emerald_matrix": {
+        "name": "Emerald Matrix",
+        "bg": "#06110D",
+        "fg": "#A7F3D0",
+        "accent": "#10B981",
+        "alpha": 238,
+        "palette": [
+            "#06110D", "#059669", "#10B981", "#34D399",
+            "#F87171", "#6EE7B7", "#FBBF24", "#D1FAE5",
+            "#065F46", "#34D399", "#6EE7B7", "#A7F3D0",
+            "#FCA5A5", "#6EE7B7", "#FDE68A", "#ECFDF5",
+        ],
+    },
+    "nord_frost": {
+        "name": "Nord Frost",
+        "bg": "#2E3440",
+        "fg": "#ECEFF4",
+        "accent": "#88C0D0",
+        "alpha": 242,
+        "palette": [
+            "#2E3440", "#5E81AC", "#A3BE8C", "#88C0D0",
+            "#BF616A", "#B48EAD", "#EBCB8B", "#E5E9F0",
+            "#4C566A", "#81A1C1", "#A3BE8C", "#8FBCBB",
+            "#D08770", "#B48EAD", "#EBCB8B", "#ECEFF4",
+        ],
+    },
+    "windows_default": {
+        "name": "Windows Default (Reset)",
+        "bg": "#0C0C0C",
+        "fg": "#CCCCCC",
+        "accent": "#38BDF8",
+        "alpha": 255,
+        "palette": [],
+    },
+}
+
+
+def _hex_to_win32_colorref(hex_rgb: str) -> int:
+    s = hex_rgb.lstrip("#")
+    r, g, b = int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+    return (b << 16) | (g << 8) | r
+
+
+def _detect_console_font() -> str:
+    if IS_WINDOWS:
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts") as fk:
+                i = 0
+                while True:
+                    try:
+                        fname, _, _ = winreg.EnumValue(fk, i)
+                        i += 1
+                        if "cascadia mono" in fname.lower():
+                            return "Cascadia Mono"
+                    except OSError:
+                        break
+        except Exception:
+            pass
+    return "Consolas"
+
+
+def apply_windows_console_theme(preset_key: str) -> tuple[bool, str]:
+    """
+    Mengubah tampilan visual PowerShell & CMD (HKCU\\Console + Windows Terminal jika ada)
+    SECARA VISUAL SAJA (palet 16-warna, transparansi WindowAlpha, font, ukuran kursor)
+    tanpa menyentuh $PROFILE, ExecutionPolicy, alias, atau fungsionalitas shell apa pun.
+    """
+    preset = TERMINAL_THEMES.get(preset_key, TERMINAL_THEMES["macos_dark"])
+    if not IS_WINDOWS:
+        return True, preset["name"]
+
+    import winreg
+    subkeys = [
+        r"Console\%SystemRoot%_System32_WindowsPowerShell_v1.0_powershell.exe",
+        r"Console\%SystemRoot%_System32_cmd.exe",
+        r"Console\Windows PowerShell",
+        r"Console\Command Prompt",
+    ]
+    visual_names = [f"ColorTable{i:02d}" for i in range(16)] + [
+        "ScreenColors", "PopupColors", "WindowAlpha", "CursorSize", "FaceName", "FontSize", "FontFamily", "FontWeight"
+    ]
+    backup_path = os.path.join(os.path.dirname(GEDS_CONFIG_FILE), "geds_console_backup.json")
+
+    try:
+        # Backup nilai asli sebelum modifikasi pertama kali
+        if not os.path.exists(backup_path):
+            snap: dict[str, dict] = {}
+            for sk in subkeys:
+                try:
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sk) as k:
+                        existed = {}
+                        for vn in visual_names:
+                            try:
+                                val, vtype = winreg.QueryValueEx(k, vn)
+                                existed[vn] = [vtype, val]
+                            except OSError:
+                                pass
+                        snap[sk] = existed
+                except OSError:
+                    snap[sk] = None
+            with open(backup_path, "w", encoding="utf-8") as f:
+                json.dump(snap, f, indent=2)
+
+        if preset_key == "windows_default":
+            if os.path.exists(backup_path):
+                with open(backup_path, "r", encoding="utf-8") as f:
+                    snap = json.load(f)
+                for sk in subkeys:
+                    orig = snap.get(sk)
+                    try:
+                        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sk, 0, winreg.KEY_ALL_ACCESS) as k:
+                            for vn in visual_names:
+                                if isinstance(orig, dict) and vn in orig:
+                                    vtype, val = orig[vn]
+                                    winreg.SetValueEx(k, vn, 0, vtype, val)
+                                else:
+                                    try:
+                                        winreg.DeleteValue(k, vn)
+                                    except OSError:
+                                        pass
+                    except OSError:
+                        pass
+            return True, preset["name"]
+
+        font_name = _detect_console_font()
+        palette = preset["palette"]
+        for sk in subkeys:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, sk) as k:
+                for idx, hex_col in enumerate(palette):
+                    winreg.SetValueEx(k, f"ColorTable{idx:02d}", 0, winreg.REG_DWORD, _hex_to_win32_colorref(hex_col))
+                winreg.SetValueEx(k, "ScreenColors", 0, winreg.REG_DWORD, 0x0007)
+                winreg.SetValueEx(k, "PopupColors", 0, winreg.REG_DWORD, 0x00F5)
+                winreg.SetValueEx(k, "WindowAlpha", 0, winreg.REG_DWORD, int(preset["alpha"]))
+                winreg.SetValueEx(k, "CursorSize", 0, winreg.REG_DWORD, 25)
+                winreg.SetValueEx(k, "FaceName", 0, winreg.REG_SZ, font_name)
+                winreg.SetValueEx(k, "FontSize", 0, winreg.REG_DWORD, (18 << 16))
+                winreg.SetValueEx(k, "FontFamily", 0, winreg.REG_DWORD, 54)
+                winreg.SetValueEx(k, "FontWeight", 0, winreg.REG_DWORD, 400)
+
+        # Jika Windows Terminal (wt.exe) terinstal, perbarui visual scheme-nya juga tanpa ubah profil/perintah
+        wt_path = os.path.expandvars(r"%LocalAppData%\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json")
+        if os.path.exists(wt_path):
+            try:
+                wt_bak = wt_path + ".geds.bak"
+                with open(wt_path, "r", encoding="utf-8") as f:
+                    wt_raw = f.read()
+                if not os.path.exists(wt_bak):
+                    with open(wt_bak, "w", encoding="utf-8") as bf:
+                        bf.write(wt_raw)
+                wt_cfg = json.loads(wt_raw)
+                scheme = {
+                    "name": "Geds Theme",
+                    "background": preset["bg"],
+                    "foreground": preset["fg"],
+                    "cursorColor": preset["accent"],
+                    "selectionBackground": preset["accent"],
+                    "black": palette[0], "blue": palette[1], "green": palette[2], "cyan": palette[3],
+                    "red": palette[4], "purple": palette[5], "yellow": palette[6], "white": palette[7],
+                    "brightBlack": palette[8], "brightBlue": palette[9], "brightGreen": palette[10], "brightCyan": palette[11],
+                    "brightRed": palette[12], "brightPurple": palette[13], "brightYellow": palette[14], "brightWhite": palette[15],
+                }
+                schemes = [s for s in wt_cfg.get("schemes", []) if s.get("name") != "Geds Theme"]
+                schemes.append(scheme)
+                wt_cfg["schemes"] = schemes
+                prof = wt_cfg.setdefault("profiles", {}).setdefault("defaults", {})
+                prof["colorScheme"] = "Geds Theme"
+                prof["opacity"] = int(round((int(preset["alpha"]) / 255.0) * 100))
+                prof["useAcrylic"] = True
+                with open(wt_path, "w", encoding="utf-8") as wf:
+                    json.dump(wt_cfg, wf, indent=4)
+            except Exception:
+                pass
+
+        return True, preset["name"]
+    except Exception as e:
+        return False, str(e)
 
 
 class NetworkSpeedMonitor:
@@ -2655,6 +2927,8 @@ APP_CATALOG = SharedAppCatalog()
 DEFAULT_GEDS_CONFIG = {
     "theme": "dark_glass",                  # 'dark_glass', 'light_glass', 'oled_black'
     "language": "auto",                     # 'auto', 'id', 'en', 'ja'
+    "terminal_theme": "macos_dark",         # Tema visual Notch Terminal + PowerShell/CMD Windows
+    "use_macos_terminal": True,             # Buka Geds macOS Terminal App saat klik PowerShell/CMD di Dock
     "performance_mode": "auto",             # 'auto', 'battery', 'ultra'
     "monitor_index": 0,                     # 0 = Primary monitor
     "dock": {

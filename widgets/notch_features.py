@@ -44,6 +44,7 @@ from core.system_api import (
     get_cached_ai_usage,
     score_search_match,
     launch_catalog_item,
+    TERMINAL_THEMES,
 )
 from core.i18n import tr
 from widgets.icon_buttons import MediaIconButton
@@ -966,6 +967,7 @@ class NotchTerminalWidget(QWidget):
     """Terminal PowerShell persisten di dalam Notch — pindah tab tidak mematikan shell."""
 
     back_requested = pyqtSignal()
+    popout_requested = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -988,6 +990,12 @@ class NotchTerminalWidget(QWidget):
         self.lbl_term_title.setStyleSheet(f"color: #34D399; font-size: 10px; font-weight: 700; font-family: {FONT_FAMILY};")
         hdr.addWidget(self.lbl_term_title)
         hdr.addStretch()
+
+        self.btn_popout = QPushButton(tr("term_popout"))
+        self.btn_popout.setFixedHeight(20)
+        self.btn_popout.setStyleSheet(_BTN_GLASS)
+        self.btn_popout.clicked.connect(lambda: self.popout_requested.emit(os.getcwd()))
+        hdr.addWidget(self.btn_popout)
 
         self.btn_clr = QPushButton(tr("btn_clear"))
         self.btn_clr.setFixedHeight(20)
@@ -1012,8 +1020,24 @@ class NotchTerminalWidget(QWidget):
     def apply_language(self):
         self.btn_back.setText(tr("btn_back_tools"))
         self.lbl_term_title.setText(tr("term_title"))
+        self.btn_popout.setText(tr("term_popout"))
         self.btn_clr.setText(tr("btn_clear"))
         self.cmd_in.setPlaceholderText(tr("ph_term_cmd"))
+
+    def apply_terminal_theme(self, preset_key: str):
+        preset = TERMINAL_THEMES.get(preset_key, TERMINAL_THEMES["macos_dark"])
+        bg = preset["bg"]
+        fg = preset["fg"]
+        acc = preset["accent"]
+        self.lbl_term_title.setStyleSheet(f"color: {acc}; font-size: 10px; font-weight: 700; font-family: {FONT_FAMILY};")
+        self.out_box.setStyleSheet(
+            f"background: {bg}; color: {fg}; border: 1px solid rgba(255,255,255,0.14); "
+            f"border-radius: 8px; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 10px; padding: 5px;"
+        )
+        self.cmd_in.setStyleSheet(
+            f"background: rgba(255,255,255,0.08); color: {fg}; border: 1px solid {acc}; "
+            f"border-radius: 7px; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 10px; padding: 3px 8px;"
+        )
 
     def ensure_started(self):
         if self.proc.state() == QProcess.ProcessState.NotRunning:
@@ -1765,6 +1789,7 @@ class NotchCommandPalette(QWidget):
             (tr("pal_cmd_dnd"), tr("pal_act_badge"), "act:dnd"),
             (tr("pal_cmd_tele"), tr("pal_act_badge"), "act:teleprompter"),
             (tr("pal_cmd_term"), tr("pal_act_badge"), "act:terminal"),
+            (tr("dock_menu_mac_term"), "Geds N&D", "act:mac_terminal"),
             (tr("pal_cmd_clean"), tr("pal_act_badge"), "act:clean_lock"),
             (tr("pal_cmd_sleft"), tr("hud_snap"), "snap:left"),
             (tr("pal_cmd_sright"), tr("hud_snap"), "snap:right"),

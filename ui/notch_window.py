@@ -302,6 +302,7 @@ class LivingNotch(QWidget):
         self._apply_performance_profile()
         self._apply_privacy_capture_mode()
         self.apply_language()
+        self.terminal_page.apply_terminal_theme(self.nusa_config.get("terminal_theme", "macos_dark"))
         self._update_mask_and_layout()
         self._manage_dev_api_server()
         self._fetch_weather_async()
@@ -389,6 +390,7 @@ class LivingNotch(QWidget):
 
         set_app_language(cfg.get("language", "auto"))
         self.apply_language()
+        self.terminal_page.apply_terminal_theme(cfg.get("terminal_theme", "macos_dark"))
 
         self._reposition_center()
         self._apply_performance_profile()

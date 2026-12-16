@@ -1,6 +1,8 @@
 {
   "theme": "oled_black",
-  "language": "id",
+  "language": "auto",
+  "terminal_theme": "macos_dark",
+  "use_macos_terminal": true,
   "performance_mode": "ultra",
   "monitor_index": 0,
   "dock": {
@@ -39,6 +41,13 @@
         "path": "C:\\WINDOWS\\System32\\Taskmgr.exe",
         "match_exe": "taskmgr.exe",
         "type": "app"
+      },
+      {
+        "id": "custom_4_Command Prompt",
+        "name": "Command Prompt",
+        "path": "C:/Users/UCUS/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/System Tools/Command Prompt.lnk",
+        "match_exe": "cmd.exe",
+        "type": "app"
       }
     ]
   },
@@ -60,9 +69,14 @@
     "live_audio_spectrum": true,
     "dev_api_enabled": true,
     "dev_api_token": "geds-local-dev",
-    "timer_mascot": "orb",
+    "timer_mascot": "cat",
     "notes": "",
-    "reminders": [],
+    "reminders": [
+      {
+        "done": false,
+        "text": "Absen monev"
+      }
+    ],
     "snippets": [
       {
         "title": "Salam Email",
@@ -73,7 +87,9 @@
         "text": "python -m venv .venv; .\\.venv\\Scripts\\Activate.ps1"
       }
     ],
-    "shelf_files": [],
+    "shelf_files": [
+      "C:\\Users\\UCUS\\Downloads\\gcapi.dll"
+    ],
     "launcher_apps": []
   }
 }

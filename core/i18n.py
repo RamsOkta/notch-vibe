@@ -645,6 +645,29 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
     "spot_open_path": {"id": "Buka Lokasi: {path}", "en": "Open Path: {path}", "ja": "パスを開く: {path}"},
     "spot_path_desc": {"id": "Buka langsung file atau folder di komputer", "en": "Open local file or folder directly", "ja": "ローカルのファイルまたはフォルダを開く"},
     "spot_reveal_tip": {"id": "↵ Buka   •   Ctrl+↵ Lokasi Explorer   •   > Perintah Terminal", "en": "↵ Open   •   Ctrl+↵ Show in Explorer   •   > Terminal Cmd", "ja": "↵ 開く   •   Ctrl+↵ フォルダ表示   •   > 端末コマンド"},
+    "set_term_theme": {"id": "Tema PowerShell & CMD", "en": "PowerShell & CMD Theme", "ja": "PowerShell・CMD テーマ"},
+    "set_term_theme_sub": {
+        "id": "Ubah warna, transparansi kaca, & font PowerShell/CMD Windows secara visual tanpa memengaruhi fungsi skrip/perintah.",
+        "en": "Customize Windows PowerShell & CMD colors, opacity, & font visually without affecting any shell behavior.",
+        "ja": "コマンド機能やスクリプトを一切変更せず、PowerShell と CMD の配色・透明度・フォントのみを変更します。",
+    },
+    "set_term_apply": {"id": "Terapkan", "en": "Apply Now", "ja": "今すぐ適用"},
+    "set_term_applied_title": {"id": "Tema Terminal Diterapkan", "en": "Terminal Theme Applied", "ja": "端末テーマを適用しました"},
+    "set_term_applied_msg": {
+        "id": "Tampilan visual PowerShell & CMD telah diubah ke '{name}'.\nBuka jendela PowerShell / CMD baru untuk melihatnya (100% aman bagi perintah/skrip).",
+        "en": "PowerShell & CMD visual theme updated to '{name}'.\nOpen a new PowerShell / CMD window to view it (100% safe for all scripts).",
+        "ja": "PowerShell・CMD の外観を「{name}」に更新しました。\n新しい端末ウィンドウを開くと反映されます（機能への影響はありません）。",
+    },
+    "term_default_opt": {"id": "Bawaan Windows (Reset)", "en": "Windows Default (Reset)", "ja": "Windows 既定 (リセット)"},
+    "set_use_mac_term": {"id": "Buka Geds macOS Terminal dari Dock", "en": "Use macOS Terminal App from Dock", "ja": "Dock から macOS 端末を開く"},
+    "set_use_mac_term_sub": {
+        "id": "Saat mengklik PowerShell/CMD di Dock, buka jendela macOS Terminal (kaca gelap + Traffic Lights + PowerShell/CMD asli).",
+        "en": "Launch the rounded macOS Terminal window (Traffic Lights + ANSI colors + real PowerShell/CMD tabs) when clicking Terminal in Dock.",
+        "ja": "Dock の端末アイコンから macOS 風ガラス端末（信号ボタン・ANSIカラー・実シェル）を開きます。",
+    },
+    "term_popout": {"id": "↗ macOS App", "en": "↗ macOS App", "ja": "↗ macOS 端末"},
+    "dock_menu_mac_term": {"id": "Buka Geds macOS Terminal (PowerShell & CMD)", "en": "Open Geds macOS Terminal (PowerShell & CMD)", "ja": "Geds macOS 端末を開く (PS/CMD)"},
+    "dock_menu_classic_term": {"id": "Buka PowerShell / CMD Klasik Windows", "en": "Open Classic Windows Console", "ja": "クラシック Windows コンソールを開く"},
 }
 
 _ACTIVE_LANG: str = "id"

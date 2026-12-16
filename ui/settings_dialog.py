@@ -31,6 +31,8 @@ from core.system_api import (
     is_autostart_enabled,
     set_autostart_enabled,
     resolve_exe_from_path,
+    TERMINAL_THEMES,
+    apply_windows_console_theme,
 )
 
 
@@ -393,6 +395,11 @@ class GedsSettingsDialog(QDialog):
         }.get(lang_now, "Auto (Follow System Language)")
         if self.cmb_language.count() > 0:
             self.cmb_language.setItemText(0, auto_lbl)
+        if hasattr(self, "cmb_term_theme"):
+            def_idx = self.cmb_term_theme.findData("windows_default")
+            if def_idx >= 0:
+                self.cmb_term_theme.setItemText(def_idx, tr("term_default_opt"))
+            self.btn_term_apply.setText(tr("set_term_apply"))
 
         screens = QApplication.screens()
         for idx, scr in enumerate(screens):
@@ -643,9 +650,25 @@ class GedsSettingsDialog(QDialog):
 
         self.sw_autostart = MacSwitch(is_autostart_enabled())
 
+        term_wrap = QWidget()
+        tw_lay = QHBoxLayout(term_wrap)
+        tw_lay.setContentsMargins(0, 0, 0, 0)
+        tw_lay.setSpacing(6)
+        self.cmb_term_theme = QComboBox()
+        self.cmb_term_theme.setStyleSheet("QComboBox { min-width: 132px; }")
+        for tkey, tdata in TERMINAL_THEMES.items():
+            lbl_t = tr("term_default_opt") if tkey == "windows_default" else tdata["name"]
+            self.cmb_term_theme.addItem(lbl_t, tkey)
+        self.btn_term_apply = QPushButton(tr("set_term_apply"))
+        self.btn_term_apply.setFixedHeight(26)
+        self.btn_term_apply.clicked.connect(self._on_apply_terminal_theme_clicked)
+        tw_lay.addWidget(self.cmb_term_theme)
+        tw_lay.addWidget(self.btn_term_apply)
+
         card = _make_group_card([
             self._row("set_lang_label", "set_lang_sub", self.cmb_language),
             self._row("set_theme", "set_theme_sub", self.cmb_theme),
+            self._row("set_term_theme", "set_term_theme_sub", term_wrap),
             self._row("set_perf", "set_perf_sub", self.cmb_perf),
             self._row("set_mon", "set_mon_sub", self.cmb_monitor),
             self._row("set_autostart", "set_autostart_sub", self.sw_autostart),
@@ -717,6 +740,10 @@ class GedsSettingsDialog(QDialog):
         if t_idx >= 0:
             self.cmb_theme.setCurrentIndex(t_idx)
 
+        tt_idx = self.cmb_term_theme.findData(self.cfg.get("terminal_theme", "macos_dark"))
+        if tt_idx >= 0:
+            self.cmb_term_theme.setCurrentIndex(tt_idx)
+
         p_idx = self.cmb_perf.findData(self.cfg.get("performance_mode", "auto"))
         if p_idx >= 0:
             self.cmb_perf.setCurrentIndex(p_idx)
@@ -779,6 +806,12 @@ class GedsSettingsDialog(QDialog):
             self._populate_app_list()
             self.app_list.setCurrentRow(row + 1)
 
+    def _on_apply_terminal_theme_clicked(self):
+        tkey = self.cmb_term_theme.currentData() or "macos_dark"
+        ok, name = apply_windows_console_theme(tkey)
+        if ok:
+            QMessageBox.information(self, tr("set_term_applied_title"), tr("set_term_applied_msg", name=name))
+
     def _on_reset(self):
         ans = QMessageBox.question(
             self, tr("set_reset_title"),
@@ -790,6 +823,7 @@ class GedsSettingsDialog(QDialog):
             self.cfg = {
                 "theme": "dark_glass",
                 "language": "auto",
+                "terminal_theme": "macos_dark",
                 "performance_mode": "auto",
                 "monitor_index": 0,
                 "dock": {
@@ -836,9 +870,15 @@ class GedsSettingsDialog(QDialog):
             "dev_api_enabled": self.sw_notch_api.isChecked(),
         })
 
+        prev_term = self.cfg.get("terminal_theme", "macos_dark")
+        new_term = self.cmb_term_theme.currentData() or "macos_dark"
+        if new_term != prev_term:
+            apply_windows_console_theme(new_term)
+
         new_cfg = {
             "theme": self.cmb_theme.currentData() or "dark_glass",
             "language": self.cmb_language.currentData() or "auto",
+            "terminal_theme": new_term,
             "performance_mode": self.cmb_perf.currentData() or "auto",
             "monitor_index": int(self.cmb_monitor.currentData() or 0),
             "dock": {
